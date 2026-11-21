@@ -143,6 +143,23 @@ def deletion(value: Any) -> str:
     return value
 
 
+_UPLOAD_TYPES = {
+    'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
+    'webp': 'image/webp', 'gif': 'image/gif', 'avif': 'image/avif',
+}
+_MEDIA_TOKEN = r"[-!#$%&'+.^_\x60|~0-9A-Za-z]+"
+_BARE_MEDIA_TYPE = re.compile(rf'{_MEDIA_TOKEN}/{_MEDIA_TOKEN}')
+
+
+def upload_content_type(filename: str, override: str | None) -> str:
+    if override is None:
+        stem, dot, extension = filename.rpartition('.')
+        return _UPLOAD_TYPES.get(extension.lower(), 'application/octet-stream') if dot and stem else 'application/octet-stream'
+    if not isinstance(override, str) or not _BARE_MEDIA_TYPE.fullmatch(override):
+        invalid('content_type must be a bare media type.')
+    return override.lower()
+
+
 def upload(value: Any, *, accepted: bool = False) -> dict[str, Any]:
     v = record(value)
     asset_id = integer(v.get('asset_id' if accepted else 'id'))

@@ -81,6 +81,18 @@ try {
             check(!str_contains($requests[0]['body'], 'name="passthrough"'));
         }
     });
+    test('upload media types and visibility recovery', function () use ($fixture): void {
+        $server = fixtureServer(['success' => true, 'data' => $fixture['accepted']]);
+        $sdk = $server->client();
+        $sdk->uploadBytes('sample', 'photo.PNG');
+        failure(fn() => $sdk->uploadBytes('sample', 'photo.PNG',
+            ['visibility'=>'private', 'contentType'=>'Application/Octet-Stream']), 'invalid_response', true, 42);
+        failure(fn() => $sdk->uploadBytes('sample', 'photo.PNG', ['contentType'=>'image/png; profile=example']), 'validation');
+        $requests = $server->requests();
+        check(count($requests) === 2);
+        check(str_contains($requests[0]['body'], 'Content-Type: image/png'));
+        check(str_contains($requests[1]['body'], 'Content-Type: application/octet-stream'));
+    });
     test('SDK exception traces omit credentials and payloads with argument capture enabled', function (): void {
         $original = ini_set('zend.exception_ignore_args', '0');
         try {
@@ -112,6 +124,15 @@ try {
         foreach (['visibility', 'kmp-quality', 'private_url_expires_in', 'data'] as $name) check(strpos($r['body'], 'name="' . $name . '"') < strpos($r['body'], 'name="file"'));
         check(str_contains($r['body'], 'filename="output.png"')); check(str_contains($r['body'], 'hello file'));
         check(!isset($r['headers']['transfer-encoding'])); check(count($api->requests()) === 1);
+    });
+    test('status reads reuse their client connection', function () use ($fixture): void {
+        $reply = ['json' => ['success' => true, 'data' => $fixture['processed']]];
+        $server = new FixtureServer([[...$reply, 'keepAlive' => true], $reply]);
+        $client = $server->client();
+        check($client->getUploadStatus(42)['id'] === 42);
+        check($client->getUploadStatus(42)['id'] === 42);
+        $requests = $server->requests();
+        check(count($requests) === 2 && $requests[0]['connection'] === $requests[1]['connection']);
     });
     test('custom endpoint defaults both origins and production uses upload origin', function (): void {
         $c = new Client(['apiKey' => 'fixture-credential']); check($c->apiBaseUrl === 'https://kompressr.com'); check($c->uploadBaseUrl === 'https://uploads.kompressr.com');

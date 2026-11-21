@@ -7,6 +7,37 @@ require 'rbconfig'
 class NetworkTest < Minitest::Test
   include Fixtures
 
+  def test_pending_connect_waits_through_poll_timeout_and_checks_socket_error
+    attempts = []
+    pending = Object.new
+    pending.define_singleton_method(:closed?) { false }
+    pending.define_singleton_method(:close) {}
+    pending.define_singleton_method(:connect_nonblock) do |*, **|
+      attempts << :connect
+      raise Errno::EALREADY if attempts.count(:connect) > 1
+      :wait_writable
+    end
+    pending.define_singleton_method(:getsockopt) do |level, option|
+      attempts << [level, option]
+      Struct.new(:int).new(0)
+    end
+    socket_new = Socket.method(:new)
+    io_select = IO.method(:select)
+    Socket.define_singleton_method(:new) { |*| pending }
+    IO.define_singleton_method(:select) do |_, writable, *|
+      attempts << :poll
+      [[], writable, []] if attempts.count(:poll) == 2
+    end
+
+    context = Kompressr::Internal::Context.new(1, nil, true, nil)
+    uri = URI('http://127.0.0.1:12345')
+    assert_same pending, Kompressr::Internal::Network.connect(uri, context)
+    assert_equal [:connect, :poll, :poll, [Socket::SOL_SOCKET, Socket::SO_ERROR]], attempts
+  ensure
+    Socket.define_singleton_method(:new, socket_new) if socket_new
+    IO.define_singleton_method(:select, io_select) if io_select
+  end
+
   def test_dns_deadline_cancellation_and_no_late_mutation
     s = server { [200, {}, { 'success' => true, 'project_user' => user }] }
     release = Queue.new

@@ -100,6 +100,33 @@ class ClientTest {
             assertEquals(42L,e.assetId());assertTrue(e.mayHaveSucceeded());assertEquals(status,e.status());assertEquals(1,calls.get());
         }
     }
+    @Test void uploadMediaTypesAndVisibilityRecovery() throws Exception {
+        var parts = new ArrayList<String>();
+        serve(exchange -> {
+            parts.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            send(exchange, 200, envelope(accepted()));
+        });
+        Path photo = Files.createTempFile("fixture", ".png");
+        try (var sdk = client()) {
+            sdk.uploadBytes(new byte[0], "photo.PNG");
+            var error = assertThrows(KompressrException.class, () ->
+                sdk.uploadBytes(new byte[0], "photo.PNG", Options.Upload.privateFile(), "Application/Octet-Stream", null));
+            assertEquals("INVALID_RESPONSE", error.code());
+            assertEquals(42L, error.assetId());
+            assertTrue(error.mayHaveSucceeded());
+            assertEquals(42, sdk.uploadFile(photo, Options.Upload.DEFAULT, "image/webp", null).id());
+            assertEquals("INVALID_ARGUMENT", assertThrows(KompressrException.class, () ->
+                sdk.uploadBytes(new byte[0], "photo.PNG", Options.Upload.DEFAULT, "image/png; profile=example", null)).code());
+            assertEquals(3, parts.size());
+            assertTrue(parts.get(0).contains("Content-Type: image/png"));
+            assertTrue(parts.get(1).contains("Content-Type: application/octet-stream"));
+            assertTrue(parts.get(2).contains("Content-Type: image/webp"));
+        } finally { Files.delete(photo); }
+    }
+    @Test void uploadRecordKeepsTheFiveComponentsUsedByRecordPatterns() {
+        assertEquals(List.of("visibility", "quality", "data", "privateUrlExpiresIn", "passthrough"),
+                Arrays.stream(Options.Upload.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList());
+    }
     @Test void bytesSendSelectedContent() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         serve(x -> { String body = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8); assertTrue(body.contains("payload")); calls.incrementAndGet(); send(x, 200, envelope(accepted())); });

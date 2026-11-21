@@ -1,8 +1,12 @@
 import { KompressrClient as SDK, KompressrError, resolveEndpoints } from '@kompressr/sdk';
-import type { AssetState, BulkDeletion, CustomerData, DeletionStatus, UploadAsset, UploadOptions, VideoQuality } from '@kompressr/sdk';
-import { downloadForUpload } from './download.js';
+import type { AssetState, BulkDeletion, CustomerData, DeletionStatus, UploadAsset, UploadOptions as SDKUploadOptions, VideoQuality } from '@kompressr/sdk';
+import { cleanupWarning, downloadForUpload, UploadCleanupError } from './download.js';
 
-export type { UploadOptions, VideoQuality } from '@kompressr/sdk';
+export type { VideoQuality } from '@kompressr/sdk';
+export type UploadOptions = SDKUploadOptions & { contentType?: string };
+// Match the SDK's bare file-part media type grammar before staging a remote file.
+const mediaToken = "[-!#$%&'+.^_\\x60|~0-9A-Za-z]+";
+const bareMediaType = new RegExp('^' + mediaToken + '/' + mediaToken + '(?![\\s\\S])');
 export type AssetVisibility = 'public' | 'private';
 export type PrivateURLVariant = 'webp' | 'avif';
 export type UploadData = CustomerData;
@@ -12,7 +16,7 @@ export interface ListAssetFilters {
 }
 export interface SignupResponse { success: boolean; message?: string; error?: string; code?: string }
 export interface VerifyResponse extends SignupResponse { api_key?: string; project_id?: string }
-export interface UploadResponse { success: boolean; data?: Omit<Awaited<ReturnType<SDK['uploadFile']>>, 'id'> & { asset_id: number }; error?: string; warning?: string }
+export interface UploadResponse { success: boolean; data?: Omit<Awaited<ReturnType<SDK['uploadFile']>>, 'id'> & { asset_id: number }; error?: string; warning?: string; cleanup_warning?: string }
 export interface StatusResponse { success: boolean; data?: UploadAsset; error?: string }
 export interface ListResponse { success: boolean; data?: UploadAsset[]; total?: number; page?: number; limit?: number; error?: string }
 export interface PrivateURLResponse { success: boolean; data?: Awaited<ReturnType<SDK['generatePrivateUrl']>>; error?: string }
@@ -46,14 +50,26 @@ export class KompressrClient {
   }
   async uploadFromUrl(url: string, optionsOrQuality?: UploadOptions | VideoQuality): Promise<UploadResponse> {
     const sdk = this.requireSDK();
-    const options = this.options(optionsOrQuality);
+    const options = { ...this.options(optionsOrQuality) };
     this.checkUploadCancellation(options.signal);
+    const { contentType } = options;
+    if (contentType !== undefined && (typeof contentType !== 'string' || !bareMediaType.test(contentType))) {
+      throw new KompressrError('contentType must be a bare media type.', { kind: 'validation', code: 'INVALID_ARGUMENT' });
+    }
     const download = await downloadForUpload(url, options.signal);
+    let response: UploadResponse | undefined;
+    let primary: unknown;
     try {
       this.checkUploadCancellation(options.signal);
-      return this.accepted(await sdk.uploadFile(download.path, options));
+      response = this.accepted(await sdk.uploadFile(download.path, options));
+    } catch (error) { primary = error; }
+    try { await download.cleanup(); }
+    catch {
+      if (!response) throw new UploadCleanupError(primary);
+      response.cleanup_warning = cleanupWarning;
     }
-    finally { await download.cleanup(); }
+    if (!response) throw primary;
+    return response;
   }
   async getStatus(id: string | number): Promise<StatusResponse> { return { success: true, data: await this.requireSDK().getUploadStatus(this.id(id)) }; }
   async waitUntilReady(id: string | number, timeoutMs = 120_000, signal?: AbortSignal): Promise<StatusResponse> { return { success: true, data: await this.requireSDK().waitUntilReady(this.id(id), { timeoutMs, signal }) }; }

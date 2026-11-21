@@ -8,8 +8,8 @@ const sdk = resolve(process.argv[2] ?? fileURLToPath(new URL('../../sdk-js', imp
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
 const source = JSON.parse(readFileSync(join(sdk, 'package.json'), 'utf8'));
-if (source.name !== '@kompressr/sdk' || source.version !== manifest.dependencies['@kompressr/sdk']) {
-  throw new Error('The local SDK name/version must match the MCP dependency.');
+if (source.name !== '@kompressr/sdk') {
+  throw new Error('The local package must be @kompressr/sdk.');
 }
 // An isolated temporary lock substitutes only the unpublished SDK artifact.
 // npm ci preserves every other locked version and never edits checked-in metadata.
@@ -22,12 +22,15 @@ try {
   const artifact = `file:${join(directory, packed.filename)}`;
   manifest.dependencies['@kompressr/sdk'] = artifact;
   lock.packages[''].dependencies['@kompressr/sdk'] = artifact;
+  lock.packages['node_modules/@kompressr/sdk'].version = packed.version;
   lock.packages['node_modules/@kompressr/sdk'].resolved = artifact;
   lock.packages['node_modules/@kompressr/sdk'].integrity = packed.integrity;
   const install = join(directory, 'consumer'); mkdirSync(install);
   writeFileSync(join(install, 'package.json'), JSON.stringify(manifest));
   writeFileSync(join(install, 'package-lock.json'), JSON.stringify(lock));
   execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: install, stdio: 'inherit' });
+  const installed = JSON.parse(readFileSync(join(install, 'node_modules/@kompressr/sdk/package.json'), 'utf8'));
+  if (installed.version !== source.version) throw new Error('npm did not install the requested local SDK.');
   const current = join(root, 'node_modules'), previous = join(directory, 'previous-node_modules');
   if (existsSync(current)) renameSync(current, previous);
   try { renameSync(join(install, 'node_modules'), current); }

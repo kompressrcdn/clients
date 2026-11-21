@@ -53,7 +53,7 @@ With MCP 2.1.0 or later, pass these arguments to `upload_asset` for a local file
 
 For an authorized remote source, replace `file_path` with `file_url`, for example `https://example.com/archive.zip`; provide exactly one source. MCP downloads that URL on its own host before uploading bytes. Its existing download-size, network and cancellation restrictions remain even if the account accepts a larger original upload. The HTTP Upload API itself does not import URLs.
 
-The SDK verifies the true passthrough acknowledgment. Confirm the tool succeeded, preserve `asset_id` and inspect `passthrough`, `status` and `ready`. A successful original is processed/ready immediately; use `get_asset_status` for subsequent state checks rather than reuploading. For private delivery, authorize the viewer and call `generate_private_url` with the default variant. For ordinary uploads that are not ready, keep using `wait_for_asset`.
+The SDK checks original mode, file type, completed processing and explicitly requested visibility. Confirm the tool succeeded, preserve `asset_id` and inspect `passthrough`, `status` and `ready`. An original is processed at acceptance. Public readiness also requires a delivery URL. A private receipt can include an initial signed link. Use `get_asset_status` with the saved ID to check whether you can obtain a fresh link. For private delivery, authorize the viewer and call `generate_private_url` with the default variant. For ordinary uploads that are not ready, keep using `wait_for_asset`.
 
 See [upload modes](uploads.md) for plan/key requirements and failure handling. An error, missing acknowledgment or lost response must not trigger an automatic repeat, a switch to optimized mode or stronger credentials.
 

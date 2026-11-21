@@ -39,6 +39,7 @@ for (const name of selected) {
   const temporary = name === 'go' ? mkdtempSync(join(tmpdir(), 'kompressr-go-distribution-')) : undefined;
   try {
     run(pkg.command, join(root, pkg.directory), temporary ? { ...process.env, KOMPRESSR_VERIFY_ARTIFACT_DIR: temporary } : process.env);
+    if (['go', 'java', 'dotnet', 'php', 'ruby'].includes(name)) run([python, 'scripts/verify-native-skill.py', name]);
     if (pkg.pattern) {
       const output = temporary || join(root, pkg.directory, pkg.output);
       const archives = readdirSync(output).filter(name => pkg.pattern.test(name)).map(name => join(output, name));

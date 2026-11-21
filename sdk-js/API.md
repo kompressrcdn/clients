@@ -15,7 +15,7 @@ This reference describes the `1.1.0` client. Import `KompressrClient`, `Platform
 | `requestTimeoutMs: number` | `30000` | Overall management request deadline, including retries/body reads |
 | `uploadTimeoutMs: number` | `600000` | Overall upload request deadline |
 | `maxReadRetries: number` | `2` | Integer 0–5; eligible GET retries only |
-| `fetch: Fetch` | Native fetch | Injectable compatible fetch for testing/custom transports; must honor the signal |
+| `fetch: Fetch` | Native fetch for reads and Node HTTP for writes | An injected fetch handles both. It must honor the signal and owns any transport-level retries. |
 
 Timeouts are positive integers no greater than 2147483647 milliseconds. `apiBaseUrl` and `uploadBaseUrl` are readable resolved properties. `platform` is the administration interface using the same credentials/transport. `resolveEndpoints(options)` and `ENDPOINTS` are also exported for configuration; resolving addresses performs no network requests. `ENDPOINTS` contains the public production pair. Other deployments explicitly supply both origins; the removed `environment` option is rejected at runtime.
 
@@ -23,7 +23,7 @@ Timeouts are positive integers no greater than 2147483647 milliseconds. `apiBase
 
 ## Common options and data limits
 
-`RequestOptions = { signal?: AbortSignal, timeoutMs?: number }` applies to every HTTP method. Per-call timeouts override the corresponding constructor deadline. Abort/cancellation never promises rollback of accepted server work.
+`RequestOptions = { signal?: AbortSignal, timeoutMs?: number }` applies to every HTTP method. Per-call timeouts override the corresponding constructor deadline. Supply the fetch hook when application-specific routing depends on a custom fetch dispatcher. Abort/cancellation never promises rollback of accepted server work.
 
 `UploadOptions` adds:
 
@@ -118,6 +118,8 @@ await files.uploadFile('./archive.zip', { passthrough: true });
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Set `contentType` in upload options to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

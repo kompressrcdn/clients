@@ -22,7 +22,13 @@ internal static class Program
     }
     private static JsonObject User(string status = "active") => new() { ["id"] = UserId, ["project_id"] = Project, ["customer_user_id"] = "example-user", ["status"] = status };
     private static JsonObject Key() => new() { ["id"] = KeyId, ["key_id"] = "fixture-key-id", ["project_id"] = Project, ["project_user_id"] = UserId, ["name"] = "Chat uploads", ["scopes"] = new JsonArray("upload", "status", "list", "private_url"), ["allowed_visibility"] = "private", ["allowed_asset_types"] = new JsonArray(1, 2), ["expires_at"] = null };
-    private static Reply Accepted() => Reply.Json(new { success = true, data = Record("accepted") });
+    private static Reply Accepted(string visibility = "public")
+    {
+        var data = Record("accepted").AsObject();
+        data["visibility"] = visibility;
+        if (visibility == "private") data.Remove("cdn_url");
+        return Reply.Json(new { success = true, data });
+    }
     private static Reply Ready(string state = "processed", string visibility = "public") => Reply.Json(new { success = true, data = Status(state, visibility) });
     private static KompressrClient Client(FixtureServer server, int retries = 0, int timeout = 3000, string? uploadOrigin = null) => new(new()
     { ApiKey = Credential, ProjectId = Project, ApiBaseUrl = server.Url, UploadBaseUrl = uploadOrigin, MaxReadRetries = retries, RequestTimeout = TimeSpan.FromMilliseconds(timeout), UploadTimeout = TimeSpan.FromMilliseconds(timeout) });
@@ -97,7 +103,7 @@ internal static class Program
         });
         await Run("separate upload origin and private delivery", async () =>
         {
-            await using var upload = new FixtureServer(_ => Accepted());
+            await using var upload = new FixtureServer(_ => Accepted(visibility: "private"));
             await using var management = new FixtureServer(request => request.Path == "/api/upload/42/status" ? Ready(visibility: "private") : Reply.Json(new
             { success = true, data = new { asset_id = 42, variant = "webp", private_url = "https://cdn.example/private?signature=fixture", expires_at = "2030-01-01T01:00:00Z", expires_in = 3600 } }));
             var client = Client(management, uploadOrigin: upload.Url);
@@ -110,6 +116,20 @@ internal static class Program
             Check(link.Url.StartsWith("https://cdn.example/", StringComparison.Ordinal) && link.ExpiresIn == 3600);
             Check(upload.Requests.Count == 1 && management.Requests.Count == 2);
             Check(!link.ToString()!.Contains("signature", StringComparison.Ordinal));
+        });
+        await Run("upload media types and visibility recovery", async () =>
+        {
+            await using var server = new FixtureServer(_ => Accepted());
+            var sdk = Client(server);
+            await sdk.UploadBytesAsync(new byte[] {1}, "photo.PNG");
+            await Error(() => sdk.UploadBytesAsync(new byte[] {1}, "photo.PNG",
+                new() {Visibility="private", ContentType="Application/Octet-Stream"}), "INVALID_RESPONSE", true, 42);
+            await Error(() => sdk.UploadBytesAsync(new byte[] {1}, "photo.PNG",
+                new() {ContentType="image/png; profile=example"}), "INVALID_ARGUMENT");
+            var requests = server.Requests.ToArray();
+            Check(requests.Length == 2);
+            Check(Encoding.UTF8.GetString(requests[0].Body).Contains("Content-Type: image/png", StringComparison.Ordinal));
+            Check(Encoding.UTF8.GetString(requests[1].Body).Contains("Content-Type: application/octet-stream", StringComparison.Ordinal));
         });
         await Run("upload byte input is snapshotted", async () =>
         {
@@ -284,11 +304,26 @@ internal static class Program
             Check((await Client(server, retries: 2).GetUploadStatusAsync(42)).Id == 42);
             Check(calls == 2);
         });
-        await Run("GET EOF retry count excludes hidden transport retries", async () =>
+        await Run("GET EOF recovery is bounded under SDK retries", async () =>
         {
             await using var server = new FixtureServer(_ => new() { Disconnect = true });
+            await Error(() => Client(server, retries: 0).GetUploadStatusAsync(42), "NETWORK_ERROR", false);
+            int perAttempt = server.Requests.Count;
+            Check(perAttempt is >= 1 and <= 4 && server.Connections == perAttempt);
             await Error(() => Client(server, retries: 2).GetUploadStatusAsync(42), "NETWORK_ERROR", false);
-            Check(server.Requests.Count == 3 && server.Connections == 3, "Native retries exceeded the configured attempt count.");
+            Check(server.Requests.Count == 4 * perAttempt && server.Connections == server.Requests.Count);
+        });
+        await Run("sequential reads reuse a connection and keep individual credentials", async () =>
+        {
+            await using var server = new FixtureServer(_ => Ready()) { KeepAlive = true };
+            var first = Client(server);
+            var second = new KompressrClient(new ClientOptions { ApiKey = "second-fixture", ApiBaseUrl = server.Url });
+            Check((await first.GetUploadStatusAsync(42)).Id == 42);
+            Check((await second.GetUploadStatusAsync(42)).Id == 42);
+            var requests = server.Requests.ToArray();
+            Check(server.Connections == 1 && requests.Length == 2);
+            Check(requests[0].Headers["Authorization"] == "Bearer " + Credential);
+            Check(requests[1].Headers["Authorization"] == "Bearer second-fixture");
         });
         await Run("Retry-After remains bounded by total deadline", async () =>
         {

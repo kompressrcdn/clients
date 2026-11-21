@@ -32,11 +32,6 @@ final class Transport implements AutoCloseable {
         new SynchronousQueue<>(), action -> { var t = new Thread(action, "kompressr-http"); t.setDaemon(true); return t; });
     private record Deadline(long nanos, Options.Request options) {}
     private static final ThreadLocal<Deadline> ACTIVE = new ThreadLocal<>();
-    static final ScheduledThreadPoolExecutor TIMER;
-    static {
-        TIMER = new ScheduledThreadPoolExecutor(1, action -> { var t = new Thread(action, "kompressr-deadlines"); t.setDaemon(true); return t; });
-        TIMER.setRemoveOnCancelPolicy(true);
-    }
     final String apiBaseUrl, uploadBaseUrl;
     final long requestTimeout, uploadTimeout;
     private final String key;
@@ -114,11 +109,7 @@ final class Transport implements AutoCloseable {
             request.setConfig(RequestConfig.custom().setConnectionRequestTimeout(Timeout.ofMilliseconds(remaining)).setResponseTimeout(Timeout.ofMilliseconds(remaining)).build());
             AtomicInteger status = new AtomicInteger(0);
             AtomicReference<Long> recovered = new AtomicReference<>(knownId);
-            Thread caller = Thread.currentThread();
             AutoCloseable registration = options.cancellation() == null ? () -> {} : options.cancellation().register(request::cancel);
-            var watchdog = TIMER.scheduleAtFixedRate(() -> {
-                if (System.nanoTime() >= deadline || caller.isInterrupted()) request.cancel();
-            }, 1, 5, TimeUnit.MILLISECONDS);
             KompressrException failure;
             try {
                 if (cancelled(options)) throw stopped(true, null, knownId, dispatched && !read);
@@ -171,7 +162,6 @@ final class Transport implements AutoCloseable {
                 failure = error instanceof KompressrException e ? e : new KompressrException("Unable to reach Kompressr. Check the endpoint and connection.", "network", "NETWORK_ERROR", receivedStatus, null, knownId, dispatched && !read);
                 if (failure.kind().equals("invalid_response")) failure = failure.context(receivedStatus, knownId, dispatched && !read);
             } finally {
-                watchdog.cancel(false);
                 try { registration.close(); } catch (Exception ignored) { /* Local cancellation registration has no I/O. */ }
             }
             boolean transientFailure = failure.kind().equals("network") || failure.kind().equals("api") && java.util.Set.of(429, 502, 503, 504).contains(failure.status());

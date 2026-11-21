@@ -24,6 +24,6 @@ Baseline: JavaScript SDK 1.1.0 and the public HTTP contract. All file operations
 
 `tests/fixtures/file-lifecycle.json` is a self-contained copy of the shared fixture. Tests compare it with the repository copy when present. Package verification also lints every PHP source and example, validates Composer metadata, and checks archive membership.
 
-Networking requires libcurl asynchronous DNS support; initialization rejects builds that cannot provide it. Fresh connections sacrifice pooling performance to keep mutation replay behavior predictable. Fast cancellation callbacks and local regular file reads are application responsibilities; a PHP process blocked in application code or filesystem I/O cannot be preempted by this synchronous library.
+Networking requires libcurl asynchronous DNS support; initialization rejects builds that cannot provide it. Reads use a client-scoped connection cache. Writes and reentrant transfers use fresh connections. Fast cancellation callbacks and local regular file reads are application responsibilities; a PHP process blocked in application code or filesystem I/O cannot be preempted by this synchronous library.
 
 Local fixtures verify client behavior when the service accepts, denies or fails a request. They do not establish live billing entitlements, deployed tenant isolation, registry ownership, public publication, or production behavior. Before release, use a dedicated service test project to verify those integrations and then install the published version anonymously in a separate application.

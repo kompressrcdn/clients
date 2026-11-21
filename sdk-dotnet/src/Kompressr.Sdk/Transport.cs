@@ -60,13 +60,14 @@ internal sealed class Transport
                     token.ThrowIfCancellationRequested();
                     responseStatus = null;
                     retryAfter = null;
-                    using var handler = CreateHandler();
-                    using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                    using var writeClient = write ? new HttpClient(CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan } : null;
+                    var http = writeClient ?? ReadClient;
                     using var request = new HttpRequestMessage(method, (upload ? UploadBaseUrl : ApiBaseUrl) + path)
-                    { Version = HttpVersion.Version11, VersionPolicy = HttpVersionPolicy.RequestVersionExact, Content = content };
+                    { Version = write ? HttpVersion.Version11 : HttpVersion.Version20,
+                        VersionPolicy = write ? HttpVersionPolicy.RequestVersionExact : HttpVersionPolicy.RequestVersionOrLower, Content = content };
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                     request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    request.Headers.ConnectionClose = true;
+                    if (write) request.Headers.ConnectionClose = true;
                     request.Headers.ExpectContinue = false;
                     token.ThrowIfCancellationRequested();
                     dispatched = true;
@@ -137,6 +138,16 @@ internal sealed class Transport
         value = new string(value.Where(c => !char.IsControl(c)).ToArray());
         return value.Length <= 500 ? value : value[..500];
     }
+    private static readonly HttpClient ReadClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.None,
+        MaxResponseHeadersLength = 64,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30)
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+
     private static SocketsHttpHandler CreateHandler()
     {
         int connected = 0;

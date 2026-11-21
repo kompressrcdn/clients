@@ -34,6 +34,12 @@ export function isPublicAddress(address: string): boolean {
 }
 function rejected(message: string): never { throw new KompressrError(message, { kind: 'validation', code: 'REMOTE_SOURCE_REJECTED' }); }
 
+export const cleanupWarning = 'A temporary upload source may remain on the MCP host.';
+
+export class UploadCleanupError extends Error {
+  constructor(readonly primary: unknown) { super(cleanupWarning); }
+}
+
 export async function downloadForUpload(source: string, callerSignal?: AbortSignal) {
   const ceiling = 2 * 1024 * 1024 * 1024;
   const allowed = new Set((process.env.KOMPRESSR_REMOTE_ALLOWED_HOSTS ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean));
@@ -92,9 +98,10 @@ export async function downloadForUpload(source: string, callerSignal?: AbortSign
     }
     rejected('Source exceeded the redirect limit.');
   } catch (error) {
-    await cleanup();
-    if (callerSignal?.aborted) throw cancelled();
-    if (error instanceof KompressrError) throw error;
-    throw new KompressrError('Remote download failed or exceeded its time/size/network limits.', { kind: signal.aborted ? 'timeout' : 'network', code: 'REMOTE_DOWNLOAD_FAILED' });
+    const failure = callerSignal?.aborted ? cancelled() : error instanceof KompressrError ? error :
+      new KompressrError('Remote download failed or exceeded its time/size/network limits.', { kind: signal.aborted ? 'timeout' : 'network', code: 'REMOTE_DOWNLOAD_FAILED' });
+    try { await cleanup(); }
+    catch { throw new UploadCleanupError(failure); }
+    throw failure;
   }
 }

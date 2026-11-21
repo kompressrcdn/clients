@@ -17,6 +17,7 @@ export interface ClientOptions {
 export interface RequestOptions { signal?: AbortSignal; timeoutMs?: number }
 export interface UploadOptions extends RequestOptions {
   passthrough?: boolean;
+  contentType?: string;
   visibility?: Visibility;
   quality?: VideoQuality;
   data?: CustomerData;

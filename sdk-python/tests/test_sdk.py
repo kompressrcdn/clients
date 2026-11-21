@@ -92,6 +92,22 @@ class SDKTests(unittest.TestCase):
                 self.assertEqual(server.requests[0]['path'], '/api/upload?passthrough=true')
                 self.assertNotIn(b'name="passthrough"', server.requests[0]['body'])
 
+    def test_upload_media_types_and_visibility_recovery(self):
+        with Server(lambda r, n: envelope(FIXTURE['accepted'])) as server:
+            sdk = make(server)
+            sdk.upload_bytes(b'sample', 'photo.PNG')
+            with self.assertRaises(KompressrError) as mismatch:
+                sdk.upload_bytes(b'sample', 'photo.png', visibility='private', content_type='Application/Octet-Stream')
+            self.assertEqual(mismatch.exception.code, 'INVALID_RESPONSE')
+            self.assertEqual(mismatch.exception.asset_id, 42)
+            self.assertTrue(mismatch.exception.may_have_succeeded)
+            with self.assertRaises(KompressrError) as invalid:
+                sdk.upload_bytes(b'sample', 'photo.png', content_type='image/png; profile=example')
+            self.assertEqual(invalid.exception.code, 'INVALID_ARGUMENT')
+            self.assertEqual(len(server.requests), 2)
+            self.assertIn(b'Content-Type: image/png', server.requests[0]['body'])
+            self.assertIn(b'Content-Type: application/octet-stream', server.requests[1]['body'])
+
     def test_endpoints_and_validation(self):
         self.assertEqual(resolve_endpoints(), {'api_base_url': 'https://kompressr.com', 'upload_base_url': 'https://uploads.kompressr.com'})
         self.assertEqual(resolve_endpoints(api_base_url='https://management.example.test')['upload_base_url'], 'https://management.example.test')

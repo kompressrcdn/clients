@@ -14,7 +14,7 @@ All network methods are synchronous. Instantiate `Kompressr\Client` with an asso
 | `uploadTimeoutMs` | `600000` | Total upload deadline |
 | `maxReadRetries` | `2` | Integer from 0 to 5 |
 
-Origins reject credentials, paths, queries and fragments. HTTPS verifies certificates using cURL's configured CA trust. Configure development endpoints explicitly; there is no environment-name switch. cURL's standard proxy/CA environment configuration applies. Fresh HTTP/1.1 connections avoid implicit stale-connection or HTTP/2 mutation replay; redirects are disabled. This trades connection reuse for predictable write behavior.
+Origins reject credentials, paths, queries and fragments. HTTPS verifies certificates using cURL's configured CA trust. Configure development endpoints explicitly; there is no environment-name switch. cURL's standard proxy/CA environment configuration applies. Reads can reuse connections within the client. Writes use fresh HTTP/1.1 connections for predictable dispatch. Redirects are disabled.
 
 A request options array accepts `timeoutMs` and `cancel` (a nonblocking `callable(): bool`). Durations are positive integer milliseconds, at most 2,147,483,647. Cancellation and deadlines apply to networking and retries, not arbitrary user code or stalled filesystem I/O. The client requires asynchronous DNS in libcurl.
 
@@ -115,6 +115,8 @@ $client->uploadFile('archive.zip', ['passthrough' => true]);
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Set the optional `contentType` upload option to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

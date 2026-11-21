@@ -7,6 +7,21 @@ import { assetId, assetState, bulk, customerData, deletionFilter, page, positive
 import { PlatformClient } from './platform.js';
 import type { AssetFilters, AssetState, BulkDeletion, ClientOptions, Page, RequestOptions, UploadAccepted, UploadAsset, UploadFilters, UploadOptions, WaitOptions } from './types.js';
 
+const mediaToken = "[-!#$%&'+.^_\\x60|~0-9A-Za-z]+";
+const bareMediaType = new RegExp('^' + mediaToken + '/' + mediaToken + '(?![\\s\\S])');
+const photoTypes = new Map([
+  ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['png', 'image/png'],
+  ['webp', 'image/webp'], ['gif', 'image/gif'], ['avif', 'image/avif'],
+]);
+function uploadContentType(name: string, nativeType: string, supplied?: string): string {
+  if (supplied !== undefined) {
+    if (typeof supplied !== 'string' || !bareMediaType.test(supplied)) invalid('contentType must be a bare media type.');
+    return supplied.toLowerCase();
+  }
+  const dot = name.lastIndexOf('.');
+  return nativeType || (dot > 0 ? photoTypes.get(name.slice(dot + 1).toLowerCase()) : undefined) || 'application/octet-stream';
+}
+
 export class KompressrClient {
   readonly platform: PlatformClient;
   readonly apiBaseUrl: string;
@@ -32,12 +47,13 @@ export class KompressrClient {
   }
   async uploadBlob(blob: Blob, filename: string, options: UploadOptions = {}): Promise<UploadAccepted> {
     if (!(blob instanceof Blob) || typeof filename !== 'string' || !filename.trim() || /[\r\n\0]/.test(filename)) invalid('Supply a Blob and nonempty filename without control characters.');
-    if (options.passthrough !== undefined && typeof options.passthrough !== 'boolean') invalid('passthrough must be a boolean.');
-    const path = '/api/upload' + (options.passthrough === undefined ? '' : `?passthrough=${options.passthrough}`);
+    const { passthrough, visibility } = options;
+    if (passthrough !== undefined && typeof passthrough !== 'boolean') invalid('passthrough must be a boolean.');
+    const path = '/api/upload' + (passthrough === undefined ? '' : `?passthrough=${passthrough}`);
     const form = new FormData();
-    if (options.visibility !== undefined) {
-      if (!['public', 'private'].includes(options.visibility)) invalid('visibility must be public or private.');
-      form.append('visibility', options.visibility);
+    if (visibility !== undefined) {
+      if (!['public', 'private'].includes(visibility)) invalid('visibility must be public or private.');
+      form.append('visibility', visibility);
     }
     if (options.quality !== undefined) {
       if (!['480p', '720p', '1080p', '4k'].includes(options.quality)) invalid('Unsupported video quality.');
@@ -49,12 +65,17 @@ export class KompressrClient {
       form.append('private_url_expires_in', String(ttl));
     }
     if (options.data !== undefined) form.append('data', JSON.stringify(customerData(options.data)));
-    form.append('file', blob, basename(filename)); // Server requires file last.
+    const name = basename(filename);
+    const type = uploadContentType(name, blob.type, options.contentType);
+    form.append('file', type === blob.type ? blob : blob.slice(0, blob.size, type), name); // File last.
     return this.transport.mutate(path, { method: 'POST', body: form }, value => {
       const response = record(value);
       if (response.success !== true) invalidResponse();
       const result = upload(response.data, true);
-      if (options.passthrough === true && result.passthrough !== true) invalidResponse('Passthrough mode was not confirmed; inspect the saved asset ID before retrying.');
+      if (passthrough) {
+        if (result.passthrough !== true || result.asset_type !== 'file' || result.status !== 'processed') invalidResponse('Invalid original upload receipt.');
+      } else if (result.passthrough === true || result.asset_type === 'file') invalidResponse('Upload receipt has the wrong mode.');
+      if (visibility !== undefined && result.visibility !== visibility) invalidResponse('Upload receipt has the wrong visibility.');
       if (typeof response.warning === 'string') result.warning = response.warning;
       return result;
     }, options, { upload: true, recoverUploadId: true });

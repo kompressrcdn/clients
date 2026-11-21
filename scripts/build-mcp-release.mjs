@@ -24,7 +24,16 @@ const write = (name, content) => writeFileSync(join(output, name), content, { fl
 
 try {
   const mcp = join(root, 'mcp-server');
-  run('npm', ['run', 'build'], mcp);
+  const lockfile = join(mcp, 'package-lock.json');
+  const lock = JSON.parse(readFileSync(lockfile, 'utf8'));
+  const pin = pkg.dependencies['@kompressr/sdk'];
+  const sdk = lock.packages['node_modules/@kompressr/sdk'];
+  assert.match(pin, /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
+  assert.equal(lock.packages[''].dependencies['@kompressr/sdk'], pin);
+  assert.equal(sdk.version, pin);
+  assert.equal(sdk.resolved, `https://registry.npmjs.org/@kompressr/sdk/-/sdk-${pin}.tgz`);
+  run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], mcp);
+  run('npm', ['run', 'verify', '--', '--registry'], mcp);
   const [pack] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', output], { cwd: mcp, encoding: 'utf8' }));
   checkPackedFiles(pack.files, mcp, root);
   assert.equal(pack.version, pkg.version);
@@ -32,7 +41,7 @@ try {
   mkdirSync(bundle);
   run('tar', ['-xzf', join(output, pack.filename), '-C', bundle, '--strip-components=1']);
   assert.deepEqual(JSON.parse(readFileSync(join(bundle, 'package.json'), 'utf8')), pkg);
-  copyFileSync(join(mcp, 'package-lock.json'), join(bundle, 'package-lock.json'));
+  copyFileSync(lockfile, join(bundle, 'package-lock.json'));
   run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-fund'], bundle);
   for (const name of ['manifest.json', '.mcpbignore']) copyFileSync(join(root, 'smithery', name), join(bundle, name));
   const filename = `kompressr-${pkg.version}.mcpb`;

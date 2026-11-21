@@ -10,8 +10,10 @@ import (
 	"iter"
 	"math/rand/v2"
 	"mime/multipart"
+	"net/textproto"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +46,15 @@ func (c *Client) GoString() string      { return c.String() }
 // UploadFile streams a regular file without buffering its contents. A successful
 // result is acceptance, not readiness. Native file errors can precede dispatch.
 func (c *Client) UploadFile(ctx context.Context, path string, o UploadOptions) (UploadAccepted, error) {
+	return c.uploadFile(ctx, path, o, nil)
+}
+
+// UploadFileWithContentType sets a bare media type on the file part.
+func (c *Client) UploadFileWithContentType(ctx context.Context, path string, o UploadOptions, contentType string) (UploadAccepted, error) {
+	return c.uploadFile(ctx, path, o, &contentType)
+}
+
+func (c *Client) uploadFile(ctx context.Context, path string, o UploadOptions, contentType *string) (UploadAccepted, error) {
 	if strings.TrimSpace(path) == "" {
 		return UploadAccepted{}, invalid("Supply a file path.")
 	}
@@ -69,20 +80,38 @@ func (c *Client) UploadFile(ctx context.Context, path string, o UploadOptions) (
 		f.Close()
 		return UploadAccepted{}, invalid("UploadFile requires a regular file.")
 	}
-	return c.UploadReader(ctx, f, info.Size(), filepath.Base(path), o)
+	return c.uploadReader(ctx, f, info.Size(), filepath.Base(path), o, contentType)
 }
 
 // UploadBytes snapshots exactly the supplied slice. Do not concurrently modify
 // the slice while this synchronous method copies it.
 func (c *Client) UploadBytes(ctx context.Context, b []byte, filename string, o UploadOptions) (UploadAccepted, error) {
+	return c.uploadBytes(ctx, b, filename, o, nil)
+}
+
+// UploadBytesWithContentType sets a bare media type on the file part.
+func (c *Client) UploadBytesWithContentType(ctx context.Context, b []byte, filename string, o UploadOptions, contentType string) (UploadAccepted, error) {
+	return c.uploadBytes(ctx, b, filename, o, &contentType)
+}
+
+func (c *Client) uploadBytes(ctx context.Context, b []byte, filename string, o UploadOptions, contentType *string) (UploadAccepted, error) {
 	copyBytes := bytes.Clone(b)
-	return c.UploadReader(ctx, io.NopCloser(bytes.NewReader(copyBytes)), int64(len(copyBytes)), filename, o)
+	return c.uploadReader(ctx, io.NopCloser(bytes.NewReader(copyBytes)), int64(len(copyBytes)), filename, o, contentType)
 }
 
 // UploadReader streams exactly size bytes and takes ownership of source, closing
 // it on every return path. Close must unblock Read; use a context-aware reader
 // for remote/custom sources. The source must remain stable during the call.
 func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions) (UploadAccepted, error) {
+	return c.uploadReader(ctx, source, size, filename, o, nil)
+}
+
+// UploadReaderWithContentType takes ownership of source and sets the file part's bare media type.
+func (c *Client) UploadReaderWithContentType(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions, contentType string) (UploadAccepted, error) {
+	return c.uploadReader(ctx, source, size, filename, o, &contentType)
+}
+
+func (c *Client) uploadReader(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions, contentType *string) (UploadAccepted, error) {
 	var zero UploadAccepted
 	if source == nil {
 		return zero, invalid("Supply an upload reader.")
@@ -128,7 +157,15 @@ func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size in
 		}
 		_ = form.WriteField("data", string(b))
 	}
-	if _, e := form.CreateFormFile("file", filepath.Base(filename)); e != nil {
+	media, e := uploadContentType(filepath.Base(filename), contentType)
+	if e != nil {
+		return zero, e
+	}
+	name := strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(filepath.Base(filename))
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", "form-data; name=\"file\"; filename=\""+name+"\"")
+	header.Set("Content-Type", media)
+	if _, e := form.CreatePart(header); e != nil {
 		return zero, invalid("Cannot create multipart file header.")
 	}
 	prefix := bytes.Clone(buffer.Bytes())
@@ -151,7 +188,15 @@ func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size in
 		if e != nil {
 			return zero, e
 		}
-		if o.Passthrough != nil && *o.Passthrough && (result.Passthrough == nil || !*result.Passthrough) {
+		original := result.Passthrough != nil && *result.Passthrough
+		if o.Passthrough != nil && *o.Passthrough {
+			if !original || result.AssetType != "file" || result.Status != "processed" {
+				return zero, badResponse()
+			}
+		} else if original || result.AssetType == "file" {
+			return zero, badResponse()
+		}
+		if o.Visibility != "" && result.Visibility != o.Visibility {
 			return zero, badResponse()
 		}
 		if v, ok := m["warning"]; ok {
@@ -171,6 +216,33 @@ type onceCloser struct {
 }
 
 func (c *onceCloser) Close() error { c.once.Do(func() { c.err = c.ReadCloser.Close() }); return c.err }
+
+const uploadMediaToken = "[-!#$%&'+.^_\x60|~0-9A-Za-z]+"
+
+var uploadMediaType = regexp.MustCompile("^" + uploadMediaToken + "/" + uploadMediaToken + "$")
+
+func uploadContentType(filename string, override *string) (string, error) {
+	if override != nil {
+		if !uploadMediaType.MatchString(*override) {
+			return "", invalid("Supply a bare media type for the file part.")
+		}
+		return strings.ToLower(*override), nil
+	}
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg", nil
+	case ".png":
+		return "image/png", nil
+	case ".webp":
+		return "image/webp", nil
+	case ".gif":
+		return "image/gif", nil
+	case ".avif":
+		return "image/avif", nil
+	default:
+		return "application/octet-stream", nil
+	}
+}
 
 type multipartBody struct {
 	io.Reader

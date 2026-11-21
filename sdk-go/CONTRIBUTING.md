@@ -20,7 +20,7 @@ The module contains a self-contained lifecycle fixture; tests compare it with th
 
 ## Transport rationale
 
-The official [`net/http` documentation](https://pkg.go.dev/net/http#Transport) explains transport retries on reused connections. The HTTP/2 implementation can also retry certain stream failures. The SDK's mutations therefore use a cloned transport restricted to HTTP/1 with keep-alives disabled, no `GetBody`, no idempotency headers and no redirects. Even empty-body POST and DELETE requests use fresh connections. This prevents the HTTP library from silently repeating a mutation beyond the SDK's policy. The client remains reusable and concurrent; closing response bodies and disabling write connection reuse avoids accumulating idle write connections.
+The official [`net/http` documentation](https://pkg.go.dev/net/http#Transport) explains transport retries on reused connections. The HTTP/2 implementation can also retry certain stream failures. The SDK negotiates connections for uploads with non-rewindable multipart bodies and nil `GetBody`. An empty file still sends a multipart body. Other writes use a separate HTTP/1 transport with keep-alives disabled. Local fixtures verify HTTP/2 reuse and an uncertain lost reply without an upload resend.
 
 Read requests can reuse a separate transport. [`NewRequestWithContext`](https://pkg.go.dev/net/http#NewRequestWithContext) applies cancellation to obtaining a connection, sending, and reading the response. The SDK keeps one total deadline across attempts and retry waits. The native transport and caller-provided dialing/reader implementations must honor context/close contracts; arbitrary third-party `RoundTripper` implementations are intentionally not accepted.
 

@@ -80,6 +80,10 @@
               "type": "string",
               "format": "uri"
             },
+            "content_type": {
+              "description": "Bare file media type, such as image/png",
+              "type": "string"
+            },
             "passthrough": {
               "description": "Store original bytes without optimization; requires an enabled eligible plan",
               "type": "boolean"

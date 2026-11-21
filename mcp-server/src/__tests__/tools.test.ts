@@ -6,6 +6,7 @@ import { createServer } from '../server.js';
 import { KompressrClient } from '../client.js';
 import { KompressrError } from '@kompressr/sdk';
 import { saveConfig } from '../config.js';
+import { cleanupWarning, UploadCleanupError } from '../download.js';
 vi.mock('../config.js', () => ({ saveConfig: vi.fn(), getConfigPath: () => '/isolated/config.json' }));
 
 const cleanup: Array<() => Promise<unknown>> = [];
@@ -46,6 +47,24 @@ describe('MCP protocol schemas, annotations and workflow', () => {
     expect(uploaded.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('Save the asset ID') })]));
     const status = await client.callTool({ name: 'get_asset_status', arguments: { asset_id: '42' } });
     expect(status.structuredContent).toMatchObject({ ready: true, cdn_url: asset.cdn_url });
+  });
+  it('keeps IDs without claiming readiness and forwards the optional content type', async () => {
+    const { adapter, client } = await connected();
+    const accepted = { ...asset, asset_id: 42, cdn_url: undefined };
+    const upload = vi.spyOn(adapter, 'uploadFile').mockResolvedValue({ success: true, data: accepted, cleanup_warning: cleanupWarning });
+    vi.spyOn(adapter, 'getStatus').mockResolvedValue({ success: true, data: { ...asset, cdn_url: undefined } });
+    const result = await client.callTool({ name: 'upload_asset', arguments: { file_path: '/fixture', content_type: 'image/png' } });
+    expect(upload).toHaveBeenCalledWith('/fixture', expect.objectContaining({ contentType: 'image/png' }));
+    expect(result.structuredContent).toMatchObject({ asset_id: 42, ready: false, cleanup_warning: cleanupWarning });
+    expect(JSON.stringify(result.content)).not.toContain('CDN URL: undefined');
+    const status = await client.callTool({ name: 'get_asset_status', arguments: { asset_id: 42 } });
+    expect(status.structuredContent).toMatchObject({ id: 42, ready: false });
+    expect(JSON.stringify(status.content)).not.toContain('CDN URL: undefined');
+    const primary = new KompressrError('Check the asset.', { kind: 'invalid_response', code: 'INVALID_RESPONSE', assetId: 42, mayHaveSucceeded: true });
+    vi.spyOn(adapter, 'uploadFromUrl').mockRejectedValue(new UploadCleanupError(primary));
+    const failed = await client.callTool({ name: 'upload_asset', arguments: { file_url: 'https://example.com/fixture.png' } });
+    expect(failed.isError).toBe(true);
+    expect(failed.structuredContent).toMatchObject({ code: 'INVALID_RESPONSE', assetId: 42, mayHaveSucceeded: true, cleanup_warning: cleanupWarning });
   });
   it('rejects ambiguous file sources and invalid IDs/batches before invoking the adapter', async () => {
     const { adapter, client } = await connected(); const upload = vi.spyOn(adapter, 'uploadFile'); const bulk = vi.spyOn(adapter, 'bulkDeleteAssets');

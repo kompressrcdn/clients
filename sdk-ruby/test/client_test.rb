@@ -21,6 +21,7 @@ class ClientTest < Minitest::Test
     [true, false, nil, 'true'].each do |ack|
       response = accepted
       response['data']['status'] = 'processed'
+      response['data']['asset_type'] = 'file'
       response['data']['passthrough'] = ack unless ack.nil?
       s = server do |request|
         assert_equal '/api/upload?passthrough=true', request[:target]
@@ -36,6 +37,21 @@ class ClientTest < Minitest::Test
       end
       assert_equal 1, s.requests.size
     end
+  end
+
+  def test_upload_media_types_and_visibility_recovery
+    s = server { [200, {}, accepted] }
+    c = client(s)
+    c.upload_bytes('sample', 'photo.PNG')
+    error = failure('invalid_response') do
+      c.upload_bytes('sample', 'photo.png', visibility: 'private', content_type: 'Application/Octet-Stream')
+    end
+    assert_equal 41, error.asset_id
+    assert error.may_have_succeeded
+    failure('validation') { c.upload_bytes('sample', 'photo.png', content_type: 'image/png; profile=example') }
+    assert_equal 2, s.requests.size
+    assert_includes s.requests[0][:body], "Content-Type: image/png"
+    assert_includes s.requests[1][:body], "Content-Type: application/octet-stream"
   end
 
   def test_endpoint_defaults_and_validation

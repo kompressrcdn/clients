@@ -4,6 +4,36 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { KompressrClient } from '../client.js';
+import { KompressrError } from '@kompressr/sdk';
+import * as downloader from '../download.js';
+
+vi.mock('@kompressr/sdk', async importOriginal => {
+  const original = await importOriginal<typeof import('@kompressr/sdk')>();
+  class FixtureSdk extends original.KompressrClient {
+    constructor(options: ConstructorParameters<typeof original.KompressrClient>[0]) {
+      super({ ...options, fetch: (input, init) => globalThis.fetch(input, init) });
+    }
+  }
+  return { ...original, KompressrClient: FixtureSdk };
+});
+
+it.each([false, true])('keeps the upload outcome when removal fails (SDK failure: %s)', async sdkFailure => {
+  const remove = vi.fn().mockRejectedValue(new Error('private local path'));
+  const download = vi.spyOn(downloader, 'downloadForUpload').mockResolvedValue({ path: '/unused', cleanup: remove });
+  const adapter = new KompressrClient('http://127.0.0.1:1', 'fixture');
+  const sdk = (adapter as unknown as { sdk: InstanceType<typeof import('@kompressr/sdk').KompressrClient> }).sdk;
+  const primary = new KompressrError('Inspect the saved ID.', {kind: 'invalid_response', code: 'INVALID_RESPONSE', assetId: 42, mayHaveSucceeded: true});
+  const operation = vi.spyOn(sdk, 'uploadFile');
+  if (sdkFailure) operation.mockRejectedValue(primary);
+  else operation.mockResolvedValue({ ...accepted, id: 42 });
+  try {
+    const transfer = adapter.uploadFromUrl('https://source.example/fixture.png');
+    if (sdkFailure) await expect(transfer).rejects.toMatchObject({ primary });
+    else await expect(transfer).resolves.toMatchObject({ data: { asset_id: 42 }, cleanup_warning: downloader.cleanupWarning });
+    expect(operation).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledOnce();
+  } finally { operation.mockRestore(); download.mockRestore(); }
+});
 
 const fixtures = JSON.parse(readFileSync(new URL('../../../contracts/fixtures/file-lifecycle.json', import.meta.url), 'utf8'));
 const project = fixtures.projectId;
@@ -13,6 +43,33 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 afterEach(() => vi.unstubAllGlobals());
 
 describe('MCP adapter consumes the SDK HTTP contract', () => {
+  it('rejects an invalid media type before downloading a remote source and forwards a valid override', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mcp-remote-'));
+    const path = join(directory, 'photo.png');
+    await writeFile(path, 'abc');
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    const download = vi.spyOn(downloader, 'downloadForUpload').mockResolvedValue({ path, cleanup });
+    const fetch = vi.fn().mockResolvedValue(json({ success: true, data: accepted }));
+    vi.stubGlobal('fetch', fetch);
+    const client = new KompressrClient('https://management.example.test', 'fixture-key');
+    try {
+      for (const contentType of ['image/png; profile=example', 'image/*', 'image/png\n']) {
+        await expect(client.uploadFromUrl('https://source.example/photo.png', { contentType }))
+          .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      }
+      expect(download).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(client.uploadFromUrl('https://source.example/photo.png', { contentType: 'Application/Octet-Stream' }))
+        .resolves.toMatchObject({ data: { asset_id: 42 } });
+      expect(download).toHaveBeenCalledOnce();
+      expect((fetch.mock.calls[0][1].body as FormData).get('file')).toHaveProperty('type', 'application/octet-stream');
+      expect(cleanup).toHaveBeenCalledOnce();
+    } finally {
+      download.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('uploads a file with options first to uploads and checks readiness on the application host', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mcp-file-')); const file = join(directory, 'output.png'); await writeFile(file, 'abc');
     const fetch = vi.fn().mockResolvedValueOnce(json({ success: true, data: accepted })).mockResolvedValueOnce(json({ success: true, data: ready }));

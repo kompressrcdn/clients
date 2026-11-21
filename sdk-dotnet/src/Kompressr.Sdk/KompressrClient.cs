@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Kompressr.Sdk;
 
@@ -31,7 +32,7 @@ public sealed class KompressrClient
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
         if (!file.CanSeek) throw KompressrException.Invalid("The upload source must be a seekable regular file.");
         using var content = new StreamContent(file, 64 * 1024);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        content.Headers.ContentType = UploadContentType(path, options);
         form.Add(content, "file", Path.GetFileName(path));
         return await transport.SendAsync(UploadPath(options), HttpMethod.Post, body => ConfirmUpload(body, options), options, cancellationToken, form, upload: true, recoverUploadId: true).ConfigureAwait(false);
     }
@@ -43,7 +44,7 @@ public sealed class KompressrClient
             if (cancellationToken.IsCancellationRequested) throw CancelledBeforeDispatch();
             // Snapshot before the asynchronous operation: callers may reuse their buffer afterwards.
             var content = new ByteArrayContent(bytes.ToArray());
-            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            content.Headers.ContentType = UploadContentType(filename, options);
             form.Add(content, "file", Path.GetFileName(filename));
             return transport.SendAsync(UploadPath(options), HttpMethod.Post, body => ConfirmUpload(body, options), options, cancellationToken, form, upload: true, recoverUploadId: true);
         }
@@ -53,8 +54,32 @@ public sealed class KompressrClient
     private static UploadAccepted ConfirmUpload(JsonElement body, UploadOptions? options)
     {
         var result = Validation.Accepted(body);
-        if (options?.Passthrough == true && result.Passthrough != true) throw KompressrException.BadResponse();
+        if (options?.Passthrough == true)
+        {
+            if (result.Passthrough != true || result.AssetType != "file" || result.Status != "processed")
+                throw KompressrException.BadResponse();
+        }
+        else if (result.Passthrough == true || result.AssetType == "file") throw KompressrException.BadResponse();
+        if (options?.Visibility is { } visibility && visibility != result.Visibility) throw KompressrException.BadResponse();
         return result;
+    }
+    private static MediaTypeHeaderValue UploadContentType(string filename, UploadOptions? options)
+    {
+        if (options?.ContentType is { } supplied)
+        {
+            const string token = @"[-!#$%&'+.^_\x60|~0-9A-Za-z]+";
+            if (!Regex.IsMatch(supplied, $@"\A{token}/{token}\z")) throw KompressrException.Invalid("ContentType must be a bare media type.");
+            return new MediaTypeHeaderValue(supplied.ToLowerInvariant());
+        }
+        return new MediaTypeHeaderValue(Path.GetExtension(filename).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".gif" => "image/gif",
+            ".avif" => "image/avif",
+            _ => "application/octet-stream",
+        });
     }
     private static MultipartFormDataContent Multipart(string filename, UploadOptions? options)
     {

@@ -145,6 +145,20 @@ module Kompressr
       bad('Invalid delivery URL.')
     end
 
+    UPLOAD_TYPES = {
+      '.jpg' => 'image/jpeg', '.jpeg' => 'image/jpeg', '.png' => 'image/png',
+      '.webp' => 'image/webp', '.gif' => 'image/gif', '.avif' => 'image/avif'
+    }.freeze
+    BARE_MEDIA_TYPE = %r{\A[-!#$%&'+.^_\x60|~0-9A-Za-z]+/[-!#$%&'+.^_\x60|~0-9A-Za-z]+\z}
+
+    def upload_content_type(filename, override)
+      if override.nil?
+        return UPLOAD_TYPES.fetch(File.extname(filename).downcase, 'application/octet-stream')
+      end
+      invalid('content_type must be a bare media type.') unless override.is_a?(String) && override.ascii_only? && BARE_MEDIA_TYPE.match?(override)
+      override.downcase
+    end
+
     def upload(value, accepted: false)
       v = record(value)
       result = select(v, %w[status visibility deletion_status original_name original_size asset_type deletion_requested_at external_id created_at input_format output_format private_url_expires_at cdn_url cdn_url_avif private_url data options quality warning])

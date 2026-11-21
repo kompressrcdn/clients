@@ -69,7 +69,7 @@ All file tools return readable text, a JSON text block and `structuredContent`; 
 
 | Tool | Parameters and behavior |
 | --- | --- |
-| `upload_asset` | Exactly one `file_path` / `file_url`; optional `quality` (`480p`, `720p`, `1080p`, `4k`), `visibility` (`public`/`private`), `private_url_expires_in` (60–604800 seconds), `data` (up to five scalar fields; keys 64/string values 512 UTF-8 bytes, encoded multipart JSON 4096 bytes). Returns acceptance and `ready`. |
+| `upload_asset` | Exactly one `file_path` / `file_url`; optional `content_type` (bare media type such as `image/png`), `quality` (`480p`, `720p`, `1080p`, `4k`), `visibility` (`public`/`private`), `private_url_expires_in` (60–604800 seconds), `data` (up to five scalar fields; keys 64/string values 512 UTF-8 bytes, encoded multipart JSON 4096 bytes). Returns acceptance and `ready`. |
 | `get_asset_status` | `asset_id`; processing, visibility, deletion state, byte sizes, savings and readiness. |
 | `wait_for_asset` | `asset_id`, optional `timeout_ms` (1–120000, default 120000); bounded polling. Timeout/error retains the ID. MCP request cancellation stops the wait, not the server job. Private readiness requires a fresh signing call. |
 | `list_assets` | Optional `page` (default 1), `limit` (1–100, default 20), `visibility`, `external_id`, `status` (`pending`, `processing`, `processed`, `failed`, `unprocessable`), `deletion_status` (`active`, `deleting`, `deleted`, `legacy_deleted`), string `data` filters. Lists uploads in the configured project and returns `next_page`. |
@@ -97,3 +97,5 @@ See [CHANGELOG.md](https://github.com/kompressrcdn/clients/blob/main/mcp-server/
 ## Store original bytes
 
 Pass `passthrough: true` to `upload_asset` with either `file_path` or `file_url`. The SDK verifies the server acknowledgment before reporting success, retaining a known asset ID on an unconfirmed response without replaying the upload. Eligible enabled plans store the file as immediately processed. Local-file and remote-download cancellation and permissions are unchanged. Remote downloads remain subject to the MCP download limit.
+
+A remote upload can return a `cleanup_warning` when its temporary source could not be removed. The tool preserves the upload receipt or the original error and any recoverable asset ID.

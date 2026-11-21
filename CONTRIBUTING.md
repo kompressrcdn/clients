@@ -13,7 +13,7 @@ The root verifier checks public content and the contract snapshot, builds/tests 
 
 For SDK-only work, run `npm --prefix sdk-js run verify`. For MCP-only work, run `npm --prefix mcp-server run install:local-sdk` followed by `npm --prefix mcp-server run verify`. Repeat installation after SDK changes. The helper supplies the local SDK without changing MCP's registry dependency or lockfile.
 
-After editing files shipped in the SDK, run `node scripts/update-sdk-integrity.mjs` and then the root verifier. This refreshes only MCP's expected SDK artifact checksum. Do not commit tarballs, workspace links or filesystem release dependencies.
+Run the root verifier after editing files shipped in the SDK. It tests the packed local SDK even when its version differs from MCP's published pin. The override lives in the isolated install and test consumer. When updating MCP's pin to a published SDK version, run `node scripts/update-sdk-integrity.mjs` to read that version's checksum from npm. Use `npm --prefix mcp-server ci --ignore-scripts` and `npm --prefix mcp-server run verify -- --registry` to test the published dependency that MCP will ship with. Keep tarballs, workspace links and filesystem dependencies out of release metadata.
 
 ## Additional SDKs
 
@@ -47,6 +47,19 @@ executes the JavaScript/Python skill snippets with synthetic SDK results to chec
 persistence ordering, cancellation and recovery without repeating uploads. It
 requires Node and Python, makes no live requests and does not replace native SDK
 verification or behavioral evaluation of an agent reading untrusted content.
+
+The Go, Java, .NET, PHP and Ruby verification jobs execute the shipped skill
+recipes on local HTTP fixtures after package verification. Use
+`python3 scripts/verify-native-skill.py http` with curl and jq to check the
+documented HTTP upload and receipt filter.
+
+For a separate agent evaluation, use the shipped `kompressr` skill and
+the prompts from `node mcp-server/scripts/skill-agent-fixture.mjs --cases`.
+Configure the fixture as the session's Kompressr stdio server by passing the
+scenario name and a fresh, private trace path to the script. Use
+`--check SCENARIO TRACE` to check recorded calls. The fixture uses synthetic
+data and credentials are unnecessary. Record the model and skill revision
+with any behavioral evaluation results.
 
 Release tooling changes can be checked without registry credentials or publication:
 

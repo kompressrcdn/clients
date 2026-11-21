@@ -191,6 +191,62 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(r, 'read_json', return_value=lock), patch.object(r, 'registry', return_value=data), self.assertRaises(RuntimeError):
                 r.sdk_dependency()
 
+    def test_sdk_release_build_is_independent_of_mcp(self):
+        with patch.object(r, 'run') as run, patch.object(r, 'sdk_dependency') as dependency:
+            r.build('sdk-js', '1.1.1', self.directory)
+            self.assertEqual([call.args[:5] for call in run.call_args_list], [
+                ('npm', '--prefix', 'sdk-js', 'ci', '--ignore-scripts'),
+                ('npm', '--prefix', 'sdk-js', 'run', 'verify'),
+                ('npm', 'pack', '--ignore-scripts', '--pack-destination', str(self.directory)),
+            ])
+            dependency.assert_not_called()
+
+    def test_mcp_release_checks_public_pin_before_building(self):
+        with patch.object(r, 'run') as run, patch.object(r, 'sdk_dependency', side_effect=RuntimeError('unpublished')):
+            with self.assertRaisesRegex(RuntimeError, 'unpublished'):
+                r.build('mcp-server', '2.1.1', self.directory)
+            run.assert_not_called()
+
+    def test_mcp_pin_remains_exact_while_local_sdk_advances(self):
+        read_json = r.read_json
+        current = read_json(r.ROOT / 'sdk-js/package.json')['version']
+        bumped = f"{int(current.split('.')[0]) + 1}.0.0"
+
+        def read_versions(path):
+            data = read_json(path)
+            if path == r.ROOT / 'sdk-js/package.json':
+                data['version'] = bumped
+            elif path == r.ROOT / 'sdk-js/package-lock.json':
+                data['version'] = data['packages']['']['version'] = bumped
+            return data
+
+        mcp = read_json(r.ROOT / 'mcp-server/package.json')
+        pinned = mcp['dependencies']['@kompressr/sdk']
+        event = self.directory / 'event.json'
+        r.write_json(event, {'workflow_run': {'id': 42}})
+        environment = {'GITHUB_EVENT_PATH': str(event), 'GITHUB_REPOSITORY': r.REPO,
+                       'GITHUB_REF': 'refs/heads/main', 'GITHUB_EVENT_NAME': 'workflow_run',
+                       'GITHUB_SHA': self.sha, 'RELEASE_PACKAGES': 'sdk-js,mcp-server'}
+        with (patch.object(r, 'read_json', side_effect=read_versions), patch.dict(os.environ, environment),
+              patch.object(r, 'repository_controls'), patch.object(r, 'selected_packages', return_value={'sdk-js', 'mcp-server'}),
+              patch.object(r, 'github', return_value=self.valid_run()), patch.object(r, 'run', return_value=self.sha),
+              patch.object(r, 'release', return_value=None), patch.object(r, 'registry', side_effect=[None, {}]),
+              patch.object(r, 'output') as output):
+            self.assertEqual(r.versions()['sdk-js'], bumped)
+            r.plan()
+            planned = dict(call.args for call in output.call_args_list)
+            self.assertEqual(planned['builds'], ['sdk-js'])
+            self.assertEqual(planned['mcp'], 'false')
+        for invalid_pin in ('^' + pinned, f"{int(pinned.split('.')[0]) + 1}.0.0"):
+            with self.subTest(pin=invalid_pin):
+                mcp['dependencies']['@kompressr/sdk'] = invalid_pin
+
+                def read_manifest(path):
+                    return mcp if path == r.ROOT / 'mcp-server/package.json' else read_json(path)
+
+                with patch.object(r, 'read_json', side_effect=read_manifest), self.assertRaisesRegex(RuntimeError, 'exact SDK|lock differs'):
+                    r.versions()
+
     def test_unknown_central_upload_is_never_repeated(self):
         (self.directory / 'central-upload-started.json').write_text('{}')
         with patch.dict(os.environ, {'MAVEN_CENTRAL_USERNAME': 'fixture', 'MAVEN_CENTRAL_PASSWORD': 'fixture'}), patch.object(r, 'request') as request:

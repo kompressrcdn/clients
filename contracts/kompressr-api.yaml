@@ -320,6 +320,7 @@ paths:
                 file:
                   type: string
                   format: binary
+                  description: Declare the file's media type in its multipart part Content-Type header. Passthrough serves supported declared types inline and uses a binary attachment for other types. Identical originals can reuse the first stored file's delivery headers.
               required: [file]
       responses:
         "200":

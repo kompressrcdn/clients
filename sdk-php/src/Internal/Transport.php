@@ -12,6 +12,8 @@ final class Transport
     private int $requestTimeout;
     private int $uploadTimeout;
     private int $retries;
+    private ?\CurlMultiHandle $readPool = null;
+    private bool $readPoolInUse = false;
 
     public function __construct(#[\SensitiveParameter] array $options)
     {
@@ -126,10 +128,20 @@ final class Transport
             }
         }
     }
-    /** Fresh easy/multi handles prohibit stale-connection replay; HTTP/1.1 avoids HTTP/2 stream replay. */
+    /** Writes use an isolated HTTP/1.1 transfer. Reads may borrow the cached connections. */
     private function transfer(string $path, string $method, #[\SensitiveParameter] mixed $body, #[\SensitiveParameter] array $options, float $deadline, bool $upload, bool &$dispatched, ?int &$observedStatus): array
     {
-        $curl = curl_init(); $multi = curl_multi_init();
+        $curl = curl_init();
+        // A caller cancellation callback can reenter the client. Give that
+        // transfer its own multi handle while the shared pool is borrowed.
+        $pooled = $method === 'GET' && !$this->readPoolInUse;
+        if ($pooled && $this->readPool === null) {
+            $this->readPool = curl_multi_init();
+            curl_multi_setopt($this->readPool, CURLMOPT_MAXCONNECTS, 8);
+        }
+        $multi = $pooled ? $this->readPool : curl_multi_init();
+        if ($pooled) $this->readPoolInUse = true;
+        $added = false;
         $headers = []; $status = &$observedStatus; $status = null; $raw = ''; $tooLarge = false; $headerSize = 0;
         $requestHeaders = ['Authorization: Bearer ' . $this->key, 'Accept: application/json', 'Expect:'];
         if (is_string($body)) $requestHeaders[] = 'Content-Type: application/json';
@@ -137,7 +149,8 @@ final class Transport
             CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $requestHeaders,
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_MAXREDIRS => 0,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1, CURLOPT_FRESH_CONNECT => true, CURLOPT_FORBID_REUSE => true,
+            CURLOPT_HTTP_VERSION => $pooled ? CURL_HTTP_VERSION_NONE : CURL_HTTP_VERSION_1_1,
+            CURLOPT_FRESH_CONNECT => !$pooled, CURLOPT_FORBID_REUSE => !$pooled,
             CURLOPT_NOSIGNAL => true, CURLOPT_TIMEOUT_MS => max(1, (int) ceil($deadline - self::now())),
             CURLOPT_HEADERFUNCTION => static function ($handle, #[\SensitiveParameter] string $line) use (&$headers, &$status, &$headerSize, &$tooLarge): int {
                 $headerSize += strlen($line); if ($headerSize > 65536) { $tooLarge = true; return 0; }
@@ -154,7 +167,9 @@ final class Transport
             if (!curl_setopt_array($curl, $settings)) Validate::invalid('Unable to configure cURL.');
             if (self::cancelled($options)) return [$status, $headers, $raw, 'cancelled'];
             if (self::now() >= $deadline) return [$status, $headers, $raw, 'timeout'];
-            curl_multi_add_handle($multi, $curl); $dispatched = true;
+            if (curl_multi_add_handle($multi, $curl) !== CURLM_OK) return [$status, $headers, $raw, 'network'];
+            $added = true;
+            $dispatched = true;
             do {
                 if (self::cancelled($options)) return [$status, $headers, $raw, 'cancelled'];
                 if (self::now() >= $deadline) return [$status, $headers, $raw, 'timeout'];
@@ -166,9 +181,9 @@ final class Transport
             $failure = $tooLarge ? 'large' : ($errno === CURLE_OPERATION_TIMEDOUT ? 'timeout' : ($errno !== CURLE_OK ? 'network' : null));
             return [$status ?? ((int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE) ?: null), $headers, $raw, $failure];
         } finally {
-            curl_multi_remove_handle($multi, $curl);
-            // Unsetting handles closes them on all supported PHP versions without deprecated curl_close().
-            unset($curl); curl_multi_close($multi);
+            if ($added) curl_multi_remove_handle($multi, $curl);
+            if ($pooled) $this->readPoolInUse = false;
+            else curl_multi_close($multi);
         }
     }
 }

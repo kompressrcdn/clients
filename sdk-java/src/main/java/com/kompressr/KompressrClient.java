@@ -42,18 +42,25 @@ public final class KompressrClient implements AutoCloseable {
     public UploadAccepted uploadFile(Path path) throws IOException { return uploadFile(path, Options.Upload.DEFAULT, Options.Request.DEFAULT); }
     public UploadAccepted uploadFile(Path path, Options.Upload options) throws IOException { return uploadFile(path, options, Options.Request.DEFAULT); }
     public UploadAccepted uploadFile(Path path, Options.Upload options, Options.Request request) throws IOException {
+        return uploadFile(path, options, null, request);
+    }
+    public UploadAccepted uploadFile(Path path, Options.Upload options, String contentType, Options.Request request) throws IOException {
         Validation.require(path != null && path.getFileName() != null, "Supply a file path.");
         if (!Files.isRegularFile(path) || !Files.isReadable(path)) throw new IOException("Upload file is not a readable regular file.");
-        var multipart = multipart(path.getFileName().toString(), options);
-        multipart.addBinaryBody("file", path.toFile(), ContentType.APPLICATION_OCTET_STREAM, filename(path.getFileName().toString()));
+        String name = path.getFileName().toString();
+        var multipart = multipart(name, options);
+        multipart.addBinaryBody("file", path.toFile(), uploadContentType(name, contentType), filename(name));
         return upload(multipart.build(), options, request);
     }
     public UploadAccepted uploadBytes(byte[] bytes, String filename) { return uploadBytes(bytes, filename, Options.Upload.DEFAULT, Options.Request.DEFAULT); }
     public UploadAccepted uploadBytes(byte[] bytes, String filename, Options.Upload options) { return uploadBytes(bytes, filename, options, Options.Request.DEFAULT); }
     public UploadAccepted uploadBytes(byte[] bytes, String filename, Options.Upload options, Options.Request request) {
+        return uploadBytes(bytes, filename, options, null, request);
+    }
+    public UploadAccepted uploadBytes(byte[] bytes, String filename, Options.Upload options, String contentType, Options.Request request) {
         Validation.require(bytes != null, "Supply upload bytes.");
         var multipart = multipart(filename, options);
-        multipart.addBinaryBody("file", bytes.clone(), ContentType.APPLICATION_OCTET_STREAM, filename(filename));
+        multipart.addBinaryBody("file", bytes.clone(), uploadContentType(filename, contentType), filename(filename));
         return upload(multipart.build(), options, request);
     }
     private UploadAccepted upload(HttpEntity body, Options.Upload options, Options.Request request) {
@@ -61,9 +68,32 @@ public final class KompressrClient implements AutoCloseable {
         String path = "/api/upload" + (passthrough == null ? "" : "?passthrough=" + passthrough);
         return transport.request("POST", path, body, request, true, null, true, root -> {
             var result = Validation.accepted(root);
-            Validation.shape(!Boolean.TRUE.equals(passthrough) || Boolean.TRUE.equals(result.passthrough()));
+            if (Boolean.TRUE.equals(passthrough)) {
+                Validation.shape(Boolean.TRUE.equals(result.passthrough()) && "file".equals(result.assetType()) && "processed".equals(result.status()));
+            } else {
+                Validation.shape(!Boolean.TRUE.equals(result.passthrough()) && !"file".equals(result.assetType()));
+            }
+            if (options != null && options.visibility() != null) Validation.shape(options.visibility().equals(result.visibility()));
             return result;
         });
+    }
+    private static ContentType uploadContentType(String name, String contentType) {
+        if (contentType != null) {
+            String token = "[-!#$%&'+.^_\\x60|~0-9A-Za-z]+";
+            Validation.require(contentType.matches(token + "/" + token), "contentType must be a bare media type.");
+            return ContentType.create(contentType.toLowerCase(Locale.ROOT));
+        }
+        name = filename(name);
+        int dot = name.lastIndexOf('.');
+        String media = switch (dot <= 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT)) {
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "png" -> "image/png";
+            case "webp" -> "image/webp";
+            case "gif" -> "image/gif";
+            case "avif" -> "image/avif";
+            default -> "application/octet-stream";
+        };
+        return ContentType.create(media);
     }
     private static String filename(String value) {
         Validation.require(value != null && !value.isBlank() && value.chars().noneMatch(c -> c < 32 || c == 127), "Supply a nonempty filename without control characters.");
