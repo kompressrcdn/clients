@@ -286,8 +286,8 @@ func validateURLs(m map[string]json.RawMessage) error {
 	}
 	return nil
 }
-func parseUpload(raw json.RawMessage, accepted bool) (UploadAccepted, error) {
-	var out UploadAccepted
+func parseUpload(raw json.RawMessage, accepted bool) (UploadReceipt, error) {
+	var out UploadReceipt
 	m, err := object(raw)
 	if err != nil {
 		return out, err
@@ -301,6 +301,17 @@ func parseUpload(raw json.RawMessage, accepted bool) (UploadAccepted, error) {
 	}
 	if err = integerFields(m, false, 0, "original_size"); err != nil {
 		return out, err
+	}
+	if err = integerFields(m, true, 1, "avif_size"); err != nil {
+		return out, err
+	}
+	if err = integerFields(m, accepted, 0, "kompressd_size"); err != nil {
+		return out, err
+	}
+	if _, exists := m["savings_percent"]; exists || !accepted {
+		if err = required(m, "savings_percent"); err != nil {
+			return out, err
+		}
 	}
 	if err = stringFields(m, true, "status", "visibility", "deletion_status", "asset_type"); err != nil {
 		return out, err
@@ -321,6 +332,9 @@ func parseUpload(raw json.RawMessage, accepted bool) (UploadAccepted, error) {
 	// both accepted and existing upload records decode through the canonical ID.
 	m["id"] = m[idName]
 	if decodeExactObject(m, reflect.ValueOf(&out).Elem()) != nil {
+		return out, badResponse()
+	}
+	if out.SavingsPercent != nil && (math.IsNaN(*out.SavingsPercent) || math.IsInf(*out.SavingsPercent, 0)) {
 		return out, badResponse()
 	}
 	if !validVisibility(out.Visibility) || !validDeletion(out.DeletionStatus) {
@@ -358,25 +372,24 @@ func parseUpload(raw json.RawMessage, accepted bool) (UploadAccepted, error) {
 	return out, nil
 }
 func parseUploadAsset(raw json.RawMessage) (UploadAsset, error) {
-	var out UploadAsset
+	result, err := parseUploadStatus(raw)
+	return result.UploadAsset, err
+}
+
+func parseUploadStatus(raw json.RawMessage) (UploadStatus, error) {
+	var out UploadStatus
 	base, err := parseUpload(raw, false)
 	if err != nil {
 		return out, err
 	}
 	m, _ := object(raw)
-	if err = integerFields(m, false, 0, "kompressd_size"); err != nil {
-		return out, err
-	}
-	if err = required(m, "savings_percent"); err != nil {
-		return out, err
-	}
 	if err = booleanField(m, "can_generate_private_url"); err != nil {
 		return out, err
 	}
-	if decodeExact(raw, &out) != nil || math.IsNaN(out.SavingsPercent) || math.IsInf(out.SavingsPercent, 0) {
+	if decodeExact(raw, &out) != nil {
 		return out, badResponse()
 	}
-	out.UploadAccepted = base
+	out.UploadAccepted = base.UploadAccepted
 	return out, nil
 }
 func parsePrivateURL(raw json.RawMessage) (PrivateURL, error) {

@@ -177,9 +177,14 @@ module Kompressr
       result['data'] = metadata_response(v['data']) if v.key?('data')
       bad if v.key?('options') && record(v['options']).values.any? { |item| !item.instance_of?(String) }
       member(v['quality'], %w[480p 720p 1080p 4k]) if v.key?('quality')
-      unless accepted
-        result['kompressd_size'] = nonnegative(v['kompressd_size'])
-        result['can_generate_private_url'] = boolean(v['can_generate_private_url'])
+      if v.key?('avif_size')
+        size = nonnegative(v['avif_size'])
+        bad if size.zero?
+        result['avif_size'] = size
+      end
+      result['kompressd_size'] = nonnegative(v['kompressd_size']) if !accepted || v.key?('kompressd_size')
+      result['can_generate_private_url'] = boolean(v['can_generate_private_url']) unless accepted
+      if !accepted || v.key?('savings_percent')
         bad unless finite?(v['savings_percent'])
         result['savings_percent'] = v['savings_percent']
       end

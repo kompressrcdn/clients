@@ -1169,7 +1169,21 @@ components:
             cdn_url_avif:
               type: string
               format: uri
-              description: Public AVIF URL when an AVIF variant exists.
+              description: Public AVIF URL for an active public image with a confirmed stored rendition.
+            avif_size:
+              type: integer
+              minimum: 1
+              description: Size in bytes of the confirmed rendition at cdn_url_avif.
+            kompressd_size:
+              type: integer
+              minimum: 0
+              description: Recorded primary rendition size in bytes for an already processed asset.
+            savings_percent:
+              type: number
+              description: Percentage saved by the primary rendition compared with the original size.
+            output_format:
+              type: string
+              description: Actual output format of the primary rendition when known.
             private_url:
               type: string
               format: uri
@@ -1225,7 +1239,11 @@ components:
         cdn_url_avif:
           type: string
           format: uri
-          description: Public AVIF URL when an AVIF variant exists.
+          description: Public AVIF URL for an active public image with a confirmed stored rendition.
+        avif_size:
+          type: integer
+          minimum: 1
+          description: Size in bytes of the confirmed rendition at cdn_url_avif.
         original_name:
           type: string
           description: Optional upload filename. Existing records may omit empty or unavailable names.
@@ -1233,8 +1251,10 @@ components:
           type: integer
         kompressd_size:
           type: integer
+          description: Recorded primary rendition size in bytes.
         savings_percent:
           type: number
+          description: Percentage saved by the primary rendition compared with the original size.
         asset_type:
           type: string
         input_format:

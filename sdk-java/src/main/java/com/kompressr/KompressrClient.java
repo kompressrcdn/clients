@@ -1,5 +1,6 @@
 package com.kompressr;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.HttpEntity;
@@ -10,6 +11,8 @@ import java.time.Duration;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import static com.kompressr.Models.*;
 
 /** Thread-safe synchronous client. Close it when its owning application shuts down. */
@@ -45,6 +48,12 @@ public final class KompressrClient implements AutoCloseable {
         return uploadFile(path, options, null, request);
     }
     public UploadAccepted uploadFile(Path path, Options.Upload options, String contentType, Options.Request request) throws IOException {
+        return uploadFileWithRenditions(path, options, contentType, request).upload();
+    }
+    public UploadReceipt uploadFileWithRenditions(Path path) throws IOException {
+        return uploadFileWithRenditions(path, Options.Upload.DEFAULT, null, Options.Request.DEFAULT);
+    }
+    public UploadReceipt uploadFileWithRenditions(Path path, Options.Upload options, String contentType, Options.Request request) throws IOException {
         Validation.require(path != null && path.getFileName() != null, "Supply a file path.");
         if (!Files.isRegularFile(path) || !Files.isReadable(path)) throw new IOException("Upload file is not a readable regular file.");
         String name = path.getFileName().toString();
@@ -58,23 +67,30 @@ public final class KompressrClient implements AutoCloseable {
         return uploadBytes(bytes, filename, options, null, request);
     }
     public UploadAccepted uploadBytes(byte[] bytes, String filename, Options.Upload options, String contentType, Options.Request request) {
+        return uploadBytesWithRenditions(bytes, filename, options, contentType, request).upload();
+    }
+    public UploadReceipt uploadBytesWithRenditions(byte[] bytes, String filename) {
+        return uploadBytesWithRenditions(bytes, filename, Options.Upload.DEFAULT, null, Options.Request.DEFAULT);
+    }
+    public UploadReceipt uploadBytesWithRenditions(byte[] bytes, String filename, Options.Upload options, String contentType, Options.Request request) {
         Validation.require(bytes != null, "Supply upload bytes.");
         var multipart = multipart(filename, options);
         multipart.addBinaryBody("file", bytes.clone(), uploadContentType(filename, contentType), filename(filename));
         return upload(multipart.build(), options, request);
     }
-    private UploadAccepted upload(HttpEntity body, Options.Upload options, Options.Request request) {
+    private UploadReceipt upload(HttpEntity body, Options.Upload options, Options.Request request) {
         Boolean passthrough = options == null ? null : options.passthrough();
         String path = "/api/upload" + (passthrough == null ? "" : "?passthrough=" + passthrough);
         return transport.request("POST", path, body, request, true, null, true, root -> {
-            var result = Validation.accepted(root);
+            var receipt = Validation.accepted(root);
+            var result = receipt.upload();
             if (Boolean.TRUE.equals(passthrough)) {
                 Validation.shape(Boolean.TRUE.equals(result.passthrough()) && "file".equals(result.assetType()) && "processed".equals(result.status()));
             } else {
                 Validation.shape(!Boolean.TRUE.equals(result.passthrough()) && !"file".equals(result.assetType()));
             }
             if (options != null && options.visibility() != null) Validation.shape(options.visibility().equals(result.visibility()));
-            return result;
+            return receipt;
         });
     }
     private static ContentType uploadContentType(String name, String contentType) {
@@ -112,13 +128,21 @@ public final class KompressrClient implements AutoCloseable {
     static int ttl(Integer seconds) { int value = Validation.positive(seconds, 3600, 604800); Validation.require(value >= 60, "Private URL lifetime must be 60–604800 seconds."); return value; }
     public UploadAsset getUploadStatus(long id) { return getUploadStatus(id, Options.Request.DEFAULT); }
     public UploadAsset getUploadStatus(long id, Options.Request request) {
+        return getUploadStatusWithRenditions(id, request).asset();
+    }
+    public UploadStatus getUploadStatusWithRenditions(long id) { return getUploadStatusWithRenditions(id, Options.Request.DEFAULT); }
+    public UploadStatus getUploadStatusWithRenditions(long id, Options.Request request) {
         Validation.id(id);
         return transport.request("GET", "/api/upload/" + id + "/status", null, request, false, null, false, root -> {
-            var result = Validation.uploadAsset(Validation.data(root)); Validation.shape(result.id() == id); return result;
+            var result = Validation.uploadStatus(Validation.data(root)); Validation.shape(result.asset().id() == id); return result;
         });
     }
     public UploadAsset waitUntilReady(long id) { return waitUntilReady(id, Options.Wait.DEFAULT); }
     public UploadAsset waitUntilReady(long id, Options.Wait supplied) {
+        return waitUntilReadyWithRenditions(id, supplied).asset();
+    }
+    public UploadStatus waitUntilReadyWithRenditions(long id) { return waitUntilReadyWithRenditions(id, Options.Wait.DEFAULT); }
+    public UploadStatus waitUntilReadyWithRenditions(long id, Options.Wait supplied) {
         Validation.id(id); Options.Wait options = supplied == null ? Options.Wait.DEFAULT : supplied;
         long timeout = Validation.millis(options.timeout(), 120_000, Integer.MAX_VALUE);
         long interval = Validation.millis(options.pollInterval(), 2000, 30_000);
@@ -129,11 +153,12 @@ public final class KompressrClient implements AutoCloseable {
                 if (Transport.cancelled(request)) throw Transport.stopped(true, null, id, false);
                 long remaining = (deadline - System.nanoTime()) / 1_000_000;
                 if (remaining <= 0) throw Transport.stopped(false, null, id, false);
-                var result = getUploadStatus(id, new Options.Request(Duration.ofMillis(Math.min(remaining, transport.requestTimeout)), options.cancellation()));
+                var status = getUploadStatusWithRenditions(id, new Options.Request(Duration.ofMillis(Math.min(remaining, transport.requestTimeout)), options.cancellation()));
+                var result = status.asset();
                 if (System.nanoTime() >= deadline) throw Transport.stopped(false, null, id, false);
                 if (!result.deletionStatus().equals("active")) throw new KompressrException("The asset is being deleted or has been deleted.", "processing", "ASSET_DELETED", null, null, id, false);
                 if (result.status().equals("processed")) {
-                    Validation.shape(result.visibility().equals("public") ? result.cdnUrl() != null : result.canGeneratePrivateUrl()); return result;
+                    Validation.shape(result.visibility().equals("public") ? result.cdnUrl() != null : result.canGeneratePrivateUrl()); return status;
                 }
                 if (!result.status().equals("pending") && !result.status().equals("processing")) throw new KompressrException("Asset processing ended with status " + result.status() + ".", "processing", "PROCESSING_FAILED", null, null, id, false);
                 Transport.pause(Math.min(30_000, interval + java.util.concurrent.ThreadLocalRandom.current().nextLong(Math.max(1, Math.min(interval / 10, 250)))), deadline, request);
@@ -165,6 +190,13 @@ public final class KompressrClient implements AutoCloseable {
     public Page<UploadAsset> listUploads() { return listUploads(Options.UploadFilters.DEFAULT, Options.Request.DEFAULT); }
     public Page<UploadAsset> listUploads(Options.UploadFilters options) { return listUploads(options, Options.Request.DEFAULT); }
     public Page<UploadAsset> listUploads(Options.UploadFilters supplied, Options.Request request) {
+        return listUploads(supplied, request, Validation::uploadAsset);
+    }
+    public Page<UploadStatus> listUploadsWithRenditions() { return listUploadsWithRenditions(Options.UploadFilters.DEFAULT, Options.Request.DEFAULT); }
+    public Page<UploadStatus> listUploadsWithRenditions(Options.UploadFilters supplied, Options.Request request) {
+        return listUploads(supplied, request, Validation::uploadStatus);
+    }
+    private <T> Page<T> listUploads(Options.UploadFilters supplied, Options.Request request, Function<JsonNode, T> parse) {
         var o = supplied == null ? Options.UploadFilters.DEFAULT : supplied;
         var params = pagination(o.page(), o.limit()); params.put("project_id", Validation.uuid(o.projectId() == null ? projectId : o.projectId()));
         if (o.visibility() != null) params.put("visibility", Validation.choice(o.visibility(), "public", "private"));
@@ -172,27 +204,35 @@ public final class KompressrClient implements AutoCloseable {
         if (o.status() != null) { String status = Map.of("pending", "1", "processing", "2", "processed", "3", "failed", "4", "unprocessable", "5").getOrDefault(o.status(), o.status()); params.put("status", Validation.choice(status, "1", "2", "3", "4", "5", "6")); }
         if (o.externalId() != null) { Validation.require(Validation.bytes(o.externalId()) <= 512, "externalId exceeds 512 UTF-8 bytes."); params.put("external_id", o.externalId()); }
         if (o.data() != null) Validation.metadata(o.data(), 4096).forEach((key, value) -> { Validation.require(value instanceof String, "Data filter values must be strings."); params.put("data." + key, (String)value); });
-        return transport.request("GET", "/api/uploads?" + query(params), null, request, false, null, false, root -> Validation.page(Validation.success(root), "data", Validation::uploadAsset));
+        return transport.request("GET", "/api/uploads?" + query(params), null, request, false, null, false, root -> Validation.page(Validation.success(root), "data", parse));
     }
     public Iterable<UploadAsset> iterateUploads() { return iterateUploads(Options.UploadFilters.DEFAULT, Options.Request.DEFAULT); }
     public Iterable<UploadAsset> iterateUploads(Options.UploadFilters options) { return iterateUploads(options, Options.Request.DEFAULT); }
     public Iterable<UploadAsset> iterateUploads(Options.UploadFilters supplied, Options.Request request) {
+        return iterateUploads(supplied, request, this::listUploads);
+    }
+    public Iterable<UploadStatus> iterateUploadsWithRenditions() { return iterateUploadsWithRenditions(Options.UploadFilters.DEFAULT, Options.Request.DEFAULT); }
+    public Iterable<UploadStatus> iterateUploadsWithRenditions(Options.UploadFilters supplied, Options.Request request) {
+        return iterateUploads(supplied, request, this::listUploadsWithRenditions);
+    }
+    private <T> Iterable<T> iterateUploads(Options.UploadFilters supplied, Options.Request request,
+            BiFunction<Options.UploadFilters, Options.Request, Page<T>> list) {
         var options = supplied == null ? Options.UploadFilters.DEFAULT : supplied;
         return () -> new Iterator<>() {
-            private Iterator<UploadAsset> rows = Collections.emptyIterator();
+            private Iterator<T> rows = Collections.emptyIterator();
             private int nextPage = Validation.positive(options.page(), 1, Integer.MAX_VALUE);
             private boolean done;
             @Override public boolean hasNext() {
                 if (Transport.cancelled(Transport.options(request))) throw Transport.stopped(true, null, null, false);
                 if (rows.hasNext()) return true;
                 if (done) return false;
-                var page = listUploads(options.withPage(nextPage), request);
+                var page = list.apply(options.withPage(nextPage), request);
                 Validation.shape(page.page() == nextPage && page.data().size() <= page.limit());
                 rows = page.data().iterator(); done = page.data().isEmpty() || page.page() >= (page.total() + page.limit() - 1) / page.limit();
                 if (!done) { Validation.shape(nextPage < Integer.MAX_VALUE); nextPage++; }
                 return rows.hasNext();
             }
-            @Override public UploadAsset next() { if (!hasNext()) throw new NoSuchElementException(); return rows.next(); }
+            @Override public T next() { if (!hasNext()) throw new NoSuchElementException(); return rows.next(); }
         };
     }
     public Page<AssetState> listAssets() { return listAssets(Options.AssetFilters.DEFAULT, Options.Request.DEFAULT); }

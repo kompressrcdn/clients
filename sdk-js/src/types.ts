@@ -36,6 +36,10 @@ export interface UploadAccepted {
   asset_type: string;
   cdn_url?: string;
   cdn_url_avif?: string;
+  avif_size?: number;
+  kompressd_size?: number;
+  savings_percent?: number;
+  output_format?: string;
   private_url?: string;
   private_url_expires_at?: string;
   data?: CustomerData;
@@ -50,7 +54,6 @@ export interface UploadAsset extends Omit<UploadAccepted, 'original_name'> {
   savings_percent: number;
   can_generate_private_url: boolean;
   input_format?: string;
-  output_format?: string;
   created_at?: string;
 }
 export interface PrivateUrl {

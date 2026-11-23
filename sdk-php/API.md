@@ -54,7 +54,8 @@ UploadAccepted = {
   deletion_status: active|deleting|deleted|legacy_deleted,
   visibility: public|private, original_name: string,
   original_size: int, asset_type: string,
-  cdn_url?: string, cdn_url_avif?: string, private_url?: string,
+  cdn_url?: string, cdn_url_avif?: string, avif_size?: int, private_url?: string,
+  kompressd_size?: int, savings_percent?: int|float, output_format?: string,
   private_url_expires_at?: string, deletion_requested_at?: string,
   data?: object-like array, external_id?: string, options?: array<string,string>,
   quality?: string, warning?: string

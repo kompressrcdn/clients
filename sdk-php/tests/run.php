@@ -114,6 +114,31 @@ try {
         $root = dirname(__DIR__, 2) . '/contracts/fixtures/file-lifecycle.json';
         if (is_file($root)) check(hash_file('sha256', $root) === hash_file('sha256', __DIR__ . '/fixtures/file-lifecycle.json'));
     });
+    test('upload receipts and status keep available metrics', function () use ($fixture): void {
+        $avif = ['cdn_url_avif' => 'https://cdn.example/ready.avif', 'avif_size' => 256];
+        foreach ([['image', true], ['image', false], ['video', false]] as [$kind, $withAvif]) {
+            $format = $kind === 'image' ? 'image/webp' : 'video/mp4';
+            $metrics = ['kompressd_size' => 512, 'savings_percent' => 50, 'output_format' => $format];
+            $details = $withAvif ? [...$metrics, ...$avif] : $metrics;
+            $initial = [...$fixture['accepted'], 'asset_type' => $kind];
+            $ready = [...$fixture['processed'], 'asset_type' => $kind, ...$details];
+            $reused = [...$initial, 'status' => 'processed', ...$details];
+            $server = new FixtureServer([
+                ['json' => ['success' => true, 'data' => $initial]],
+                ['json' => ['success' => true, 'data' => $ready]],
+                ['json' => ['success' => true, 'data' => $reused]],
+            ]);
+            $files = $server->client();
+            $fresh = $files->uploadBytes('fixture', 'upload.bin');
+            check($fresh['status'] === 'processing');
+            check(array_intersect_key($fresh, [...$metrics, ...$avif]) === []);
+            foreach ([$files->waitUntilReady($fresh['id']), $files->uploadBytes('fixture', 'upload.bin')] as $result) {
+                check($result['id'] === $fresh['id'] && $result['status'] === 'processed' && $result['asset_type'] === $kind);
+                foreach ($details as $field => $value) check($result[$field] === $value, $field);
+                if (!$withAvif) check(array_intersect_key($result, $avif) === []);
+            }
+        }
+    });
     test('separate upload origin, multipart order and accepted ID', function () use ($fixture): void {
         $upload = fixtureServer(['success' => true, 'data' => $fixture['accepted']]);
         $api = fixtureServer(['success' => true, 'data' => $fixture['processed']]);

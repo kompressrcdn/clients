@@ -51,6 +51,68 @@ internal static class Program
     public static async Task Main()
     {
         Console.WriteLine("Runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
+        await Run("existing status reflection and JSON remain compatible", () =>
+        {
+            var type = typeof(UploadAsset);
+            Check(type.GetProperty(nameof(UploadAsset.KompressdSize))?.PropertyType == typeof(long));
+            Check(type.GetProperty(nameof(UploadAsset.SavingsPercent))?.PropertyType == typeof(double));
+            Check(type.GetProperty(nameof(UploadAsset.OutputFormat))?.DeclaringType == type);
+            var status = new UploadAsset { Status = "processing", DeletionStatus = "active", Visibility = "public", AssetType = "image" };
+            foreach (var options in new[] { new JsonSerializerOptions(), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower } })
+            {
+                using var json = JsonDocument.Parse(JsonSerializer.Serialize(status, options));
+                var naming = options.PropertyNamingPolicy;
+                Check(json.RootElement.GetProperty(naming?.ConvertName("KompressdSize") ?? "KompressdSize").GetInt64() == 0);
+                Check(json.RootElement.GetProperty(naming?.ConvertName("SavingsPercent") ?? "SavingsPercent").GetDouble() == 0);
+                Check(!json.RootElement.TryGetProperty(naming?.ConvertName("PrimaryRendition") ?? "PrimaryRendition", out _));
+                Check(!json.RootElement.TryGetProperty(naming?.ConvertName("AvifSize") ?? "AvifSize", out _));
+            }
+            return Task.CompletedTask;
+        });
+        await Run("upload receipts and status keep available metrics", async () =>
+        {
+            foreach (var (kind, withAvif) in new[] { ("image", true), ("image", false), ("video", false) })
+            {
+                string format = kind == "image" ? "image/webp" : "video/mp4";
+                string? avifUrl = withAvif ? "https://cdn.example/ready.avif" : null;
+                long? avifSize = withAvif ? 256 : null;
+                int uploads = 0;
+                await using var server = new FixtureServer(request =>
+                {
+                    bool upload = request.Method == "POST";
+                    var data = upload ? Record("accepted").AsObject() : Status();
+                    data["asset_type"] = kind;
+                    if (!upload || Interlocked.Increment(ref uploads) == 2)
+                    {
+                        data["status"] = "processed";
+                        data["kompressd_size"] = 512;
+                        data["savings_percent"] = 50;
+                        data["output_format"] = format;
+                        if (withAvif)
+                        {
+                            data["cdn_url_avif"] = avifUrl;
+                            data["avif_size"] = avifSize;
+                        }
+                    }
+                    return Reply.Json(new { success = true, data });
+                });
+                var files = Client(server);
+                var fresh = await files.UploadBytesAsync(new byte[]{1}, "upload.bin");
+                Check(fresh.Status == "processing" && fresh.PrimaryRendition is null);
+                Check(fresh.CdnUrlAvif is null && fresh.AvifSize is null);
+                var ready = await files.WaitUntilReadyAsync(fresh.Id);
+                Check(ready.KompressdSize == 512 && ready.SavingsPercent == 50 && ready.OutputFormat == format);
+                var reused = await files.UploadBytesAsync(new byte[]{1}, "upload.bin");
+                Check(reused.PrimaryRendition is { KompressdSize: 512, SavingsPercent: 50 } primary && primary.OutputFormat == format);
+                var restored = JsonSerializer.Deserialize<UploadAccepted>(JsonSerializer.Serialize(reused));
+                Check(restored?.PrimaryRendition is { KompressdSize: 512, SavingsPercent: 50 } saved && saved.OutputFormat == format);
+                foreach (var result in new UploadAccepted[] { ready, reused })
+                {
+                    Check(result.Id == fresh.Id && result.Status == "processed" && result.AssetType == kind);
+                    Check(result.CdnUrlAvif == avifUrl && result.AvifSize == avifSize);
+                }
+            }
+        });
         await Run("partial upload error recovery", async () =>
         {
             foreach(var status in new[]{403,409,500}) {

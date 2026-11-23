@@ -30,6 +30,10 @@ SDKs validate inputs before dispatch, including positive IDs, UUIDs where requir
 
 An accepted upload is still allowed to be processing. Save its ID before waiting. A public asset is ready only after successful processing with a delivery URL; a private asset is ready for signing when the service permits generating a private URL. Failed, unprocessable, unknown and deleting states do not become successful delivery results.
 
+Upload methods wait for the file transfer and acceptance. Image optimization runs in the background. Check the saved ID with the status or readiness method for the finished output. Receipts for reused processed uploads include the recorded primary output format, size in bytes and savings percentage when available. `kompressd_size` and `savings_percent` describe the primary rendition.
+
+An active public image with a confirmed AVIF rendition includes its `cdn_url_avif` and separate `avif_size`. Reused receipts, status and lists carry these fields when available. Non-image results omit both. Compare each rendition's byte count with `original_size` when displaying its savings. Go and Java expose the new metrics through their rendition-aware methods.
+
 A status response that says `processed` but omits the public delivery URL or denies private URL generation is an invalid response. Readiness waiting stops with that error and retains the asset ID; it does not keep polling an inconsistent completed result.
 
 A wait timeout or cancellation retains the asset ID so the application can check later. Stopping the caller's wait does not cancel server processing. A resumed wait checks the existing asset; it does not upload it again. Private links are generated explicitly and can expire independently of the asset.

@@ -57,9 +57,9 @@ Uploads require `upload`; status/waiting require `status`; signing requires `pri
 
 ### Upload result fields
 
-`UploadAccepted` has required `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. Optional fields: `deletion_requested_at`, `cdn_url`, `cdn_url_avif`, `private_url`, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, `warning`. `id` is the normalized upload wire `asset_id`; the response envelope is removed.
+`UploadAccepted` has required `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. It can include delivery URLs, `avif_size` and, for reused processed uploads, `kompressd_size`, `savings_percent`, and `output_format`. Other optional fields include `deletion_requested_at`, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, and `warning`. `id` is normalized from the wire's `asset_id`.
 
-`UploadAsset` makes `original_name` optional because existing status/list records may omit it (an empty string is also accepted), then adds `kompressd_size`, `savings_percent`, `can_generate_private_url` and optional `input_format`, `output_format`, `created_at`. Sizes are bytes; savings is the server's percentage, not a guaranteed bandwidth or cost reduction. Private assets have no public URL. Inactive/deleting assets have no usable delivery URL. A public URL can exist on a pending active asset; status determines readiness.
+`UploadAsset` makes `original_name` optional and requires `kompressd_size` and `savings_percent`. It adds `can_generate_private_url` and optional `input_format` and `created_at`. Sizes are bytes. `cdn_url_avif` and `avif_size` describe an available public image rendition. A public URL can exist on a pending active asset. Check status for readiness.
 
 ## Listing and lifecycle
 

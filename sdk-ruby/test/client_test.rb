@@ -5,6 +5,32 @@ require_relative 'support'
 class ClientTest < Minitest::Test
   include Fixtures
 
+  def test_keeps_available_upload_metrics
+    avif = { 'cdn_url_avif' => 'https://cdn.example/ready.avif', 'avif_size' => 256 }
+    [['image', true], ['image', false], ['video', false]].each do |kind, with_avif|
+      format = kind == 'image' ? 'image/webp' : 'video/mp4'
+      metrics = { 'kompressd_size' => 512, 'savings_percent' => 50, 'output_format' => format }
+      details = with_avif ? metrics.merge(avif) : metrics
+      initial = accepted(status: 'processing', asset_type: kind, original_size: 1024)
+      ready = envelope(asset(asset_type: kind, original_size: 1024).merge(details))
+      reused = accepted(asset_type: kind, original_size: 1024)
+      reused['data'].merge!(details)
+      responses = [initial, ready, reused]
+      s = server { [200, {}, responses.shift] }
+      c = client(s)
+      fresh = c.upload_bytes('fixture', 'upload.bin')
+      assert_equal 'processing', fresh['status']
+      assert_empty fresh.keys & (metrics.keys + avif.keys)
+      [c.wait_until_ready(fresh['id']), c.upload_bytes('fixture', 'upload.bin')].each do |result|
+        assert_equal fresh['id'], result['id']
+        assert_equal 'processed', result['status']
+        assert_equal kind, result['asset_type']
+        assert_equal details, result.slice(*details.keys)
+        assert_empty result.keys & avif.keys unless with_avif
+      end
+    end
+  end
+
   def test_partial_upload_error_recovery
     [403,409,500].each do |status|
       [42,0,-1,1.5,'42',nil,9007199254740992].each do |id|

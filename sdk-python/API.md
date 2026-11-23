@@ -47,7 +47,9 @@ Upload keyword arguments: `visibility='public'|'private'` (server default if omi
 
 `UploadAccepted` requires `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. The wire `asset_id` is normalized to `id`. Optional fields include delivery URLs, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, `warning`, `deletion_requested_at`.
 
-`UploadAsset` adds `kompressd_size`, `savings_percent`, `can_generate_private_url`; `original_name` is optional or empty for older records. Optional `input_format`, `output_format` and `created_at` may be returned. Sizes are bytes. Processing states are `pending`, `processing`, `processed`, `failed`, `unprocessable`, `unknown`; deletion is independent (`active`, `deleting`, `deleted`, `legacy_deleted`). Private assets cannot contain public URLs; nonactive assets cannot contain delivery URLs. A pending public URL does not prove readiness.
+Reused processed receipts can include `kompressd_size`, `savings_percent`, and `output_format`. `UploadAsset` requires the primary size and savings, and adds `can_generate_private_url` and optional `input_format` and `created_at`. Older status records may omit `original_name`. Sizes are bytes. `cdn_url_avif` and `avif_size` describe an available public image rendition.
+
+Processing states are `pending`, `processing`, `processed`, `failed`, `unprocessable`, and `unknown`. Deletion is independent (`active`, `deleting`, `deleted`, `legacy_deleted`). Private assets cannot contain public URLs. Nonactive assets cannot contain delivery URLs. Check status for readiness.
 
 `PrivateUrl` contains `asset_id`, `variant`, `private_url`, `expires_at`, `expires_in`.
 

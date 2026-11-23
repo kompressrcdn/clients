@@ -28,6 +28,34 @@ async function endpoint(handler: (request: IncomingMessage, response: ServerResp
 function client(fetch: Fetch, extra = {}) { return new KompressrClient({ apiKey: 'fixture-key', projectId: project, fetch, maxReadRetries: 0, ...extra }); }
 
 describe('SDK contract and normal follow-up actions', () => {
+  it.each([
+    { assetType: 'image', withAvif: true },
+    { assetType: 'image', withAvif: false },
+    { assetType: 'video', withAvif: false },
+  ])('keeps available upload metrics for $assetType (AVIF $withAvif)', async ({ assetType, withAvif }) => {
+    const metrics = { kompressd_size: 512, savings_percent: 50, output_format: assetType === 'image' ? 'image/webp' : 'video/mp4' };
+    const avif = withAvif ? { cdn_url_avif: 'https://cdn.example/ready.avif', avif_size: 256 } : {};
+    const initial = { ...accepted, asset_type: assetType };
+    const fetch = vi.fn<Fetch>()
+      .mockResolvedValueOnce(envelope(initial))
+      .mockResolvedValueOnce(envelope({ ...status, asset_type: assetType, ...metrics, ...avif }))
+      .mockResolvedValueOnce(envelope({ ...initial, status: 'processed', ...metrics, ...avif }));
+    const files = client(fetch);
+    const upload = () => files.uploadBytes(new Uint8Array([1]), 'upload.bin');
+    const fresh = await upload();
+    expect(fresh.status).toBe('processing');
+    for (const field of ['kompressd_size', 'savings_percent', 'output_format', 'cdn_url_avif', 'avif_size']) {
+      expect(fresh).not.toHaveProperty(field);
+    }
+    for (const result of [await files.waitUntilReady(fresh.id), await upload()]) {
+      expect(result).toMatchObject({ id: fresh.id, status: 'processed', asset_type: assetType, ...metrics, ...avif });
+      if (!withAvif) {
+        expect(result).not.toHaveProperty('cdn_url_avif');
+        expect(result).not.toHaveProperty('avif_size');
+      }
+    }
+  });
+
   it('sends a real multipart file to the upload origin, then fetches current readiness from the API origin', async () => {
     let order: string[] = [], quality: unknown, visibility: unknown, filename = '', receivedBytes = 0;
     const uploadOrigin = await endpoint(async (request, response) => {

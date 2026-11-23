@@ -105,10 +105,10 @@ final class Validate
         if ($v->deletion_status !== 'active' && (property_exists($v, 'cdn_url') || property_exists($v, 'cdn_url_avif') || property_exists($v, 'private_url'))) self::response('Deleted asset response contains a delivery URL.');
         if (property_exists($v, 'data')) { try { self::data($v->data, 8192); } catch (KompressrException) { self::response('Invalid customer data response.'); } }
         if (property_exists($v, 'options')) foreach (self::object($v->options) as $item) if (!is_string($item)) self::response();
-        if (!$accepted) {
-            if (self::number($v->kompressd_size ?? null, true) < 0 || !is_bool($v->can_generate_private_url ?? null)) self::response();
-            self::number($v->savings_percent ?? null);
-        }
+        if (property_exists($v, 'avif_size') && self::number($v->avif_size, true) < 1) self::response();
+        if ((!$accepted || property_exists($v, 'kompressd_size')) && self::number($v->kompressd_size ?? null, true) < 0) self::response();
+        if (!$accepted || property_exists($v, 'savings_percent')) self::number($v->savings_percent ?? null);
+        if (!$accepted && !is_bool($v->can_generate_private_url ?? null)) self::response();
         $out = self::array($v); unset($out['asset_id']); $out['id'] = $id; return $out;
     }
     public static function privateUrl(#[\SensitiveParameter] mixed $value): array

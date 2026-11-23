@@ -25,6 +25,104 @@ const keyID = "660e8400-e29b-41d4-a716-446655440003"
 
 var background = context.Background()
 
+func TestUploadReceiptsAndStatusKeepAvailableMetrics(t *testing.T) {
+	const avifURL = "https://cdn.example/ready.avif"
+	for _, fixture := range []struct {
+		name, kind, format string
+		avif               bool
+	}{
+		{"image with AVIF", "image", "image/webp", true},
+		{"image without AVIF", "image", "image/webp", false},
+		{"video", "video", "video/mp4", false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			var uploads atomic.Int32
+			c := files(t, func(w http.ResponseWriter, r *http.Request) {
+				data := assetFixture()
+				if r.Method == http.MethodPost {
+					data = acceptedFixture()
+				}
+				data["asset_type"] = fixture.kind
+				if r.Method != http.MethodPost || uploads.Add(1) > 1 {
+					data["status"] = "processed"
+					data["kompressd_size"] = 512
+					data["savings_percent"] = 50
+					data["output_format"] = fixture.format
+					if fixture.avif {
+						data["cdn_url_avif"] = avifURL
+						data["avif_size"] = 256
+					}
+				}
+				if r.URL.Path == "/api/uploads" {
+					respond(w, map[string]any{"success": true, "data": []any{data}, "page": 1, "limit": 20, "total": 1})
+					return
+				}
+				respond(w, envelope(data))
+			})
+			upload := func() UploadReceipt {
+				result, err := c.UploadBytesWithRenditions(background, []byte("fixture"), "upload.bin", UploadOptions{}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			fresh := upload()
+			if fresh.Status != "processing" || fresh.KompressdSize != nil || fresh.SavingsPercent != nil ||
+				fresh.OutputFormat != "" || fresh.AVIFSize != nil || fresh.CDNURLAVIF != "" {
+				t.Fatalf("unexpected fresh receipt: %+v", fresh)
+			}
+			ready, err := c.WaitUntilReadyWithRenditions(background, fresh.ID, WaitOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ready.KompressdSize != 512 || ready.SavingsPercent != 50 || ready.OutputFormat != fixture.format {
+				t.Fatalf("unexpected status metrics: %+v", ready)
+			}
+			reused := upload()
+			if reused.ID != fresh.ID || reused.Status != "processed" || reused.AssetType != fixture.kind ||
+				reused.KompressdSize == nil || *reused.KompressdSize != 512 ||
+				reused.SavingsPercent == nil || *reused.SavingsPercent != 50 || reused.OutputFormat != fixture.format {
+				t.Fatalf("unexpected processed receipt: %+v", reused)
+			}
+			listed, err := c.ListUploadsWithRenditions(background, UploadFilters{})
+			if err != nil || len(listed.Data) != 1 || !reflect.DeepEqual(listed.Data[0], ready) {
+				t.Fatalf("unexpected listing: %+v, err = %v", listed, err)
+			}
+			rows := 0
+			for row, err := range c.IterateUploadsWithRenditions(background, UploadFilters{}) {
+				if err != nil || !reflect.DeepEqual(row, ready) {
+					t.Fatalf("unexpected iteration: %+v, err = %v", row, err)
+				}
+				rows++
+			}
+			if rows != 1 {
+				t.Fatalf("expected one iterator row, got %d", rows)
+			}
+			checkAvif := func(url string, size *int64) {
+				t.Helper()
+				if fixture.avif {
+					if url != avifURL || size == nil || *size != 256 {
+						t.Fatalf("unexpected AVIF URL %q and size %v", url, size)
+					}
+				} else if url != "" || size != nil {
+					t.Fatalf("unexpected AVIF URL %q and size %v", url, size)
+				}
+			}
+			checkAvif(ready.CDNURLAVIF, ready.AVIFSize)
+			checkAvif(reused.CDNURLAVIF, reused.AVIFSize)
+		})
+	}
+}
+
+// These positional literals compiled before the rendition methods were added.
+func TestExistingUploadModelShapes(t *testing.T) {
+	receipt := UploadAccepted{nil, 42, Processing, Active, "", Public, "photo.jpg", 100, "image", "", "", "", "", nil, "", nil, "", ""}
+	status := UploadAsset{receipt, 50, 50, false, "image/jpeg", "image/webp", ""}
+	if status.ID != 42 || status.KompressdSize != 50 {
+		t.Fatalf("unexpected legacy status: %+v", status)
+	}
+}
+
 func acceptedFixture() map[string]any {
 	return map[string]any{"asset_id": 42, "status": "processing", "visibility": "public", "deletion_status": "active", "original_name": "output.png", "original_size": 1024, "asset_type": "image", "cdn_url": "https://cdn.example/accepted.webp"}
 }

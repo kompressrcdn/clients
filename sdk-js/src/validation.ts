@@ -70,6 +70,9 @@ export function upload(value: unknown, accepted = false): Omit<UploadAccepted, '
   string(v.asset_type);
   if (v.passthrough !== undefined && typeof v.passthrough !== 'boolean') invalidResponse();
   optionalFields(v, ['deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at']);
+  if (v.avif_size !== undefined && number(v.avif_size, true) < 1) invalidResponse();
+  if ((v.kompressd_size !== undefined || !accepted) && number(v.kompressd_size, true) < 0) invalidResponse();
+  if (v.savings_percent !== undefined || !accepted) number(v.savings_percent);
   safeUrls(v);
   if (visibility === 'private' && (v.cdn_url !== undefined || v.cdn_url_avif !== undefined)) invalidResponse('Private asset response contains a public URL.');
   if (deletion_status !== 'active' && (v.cdn_url !== undefined || v.cdn_url_avif !== undefined || v.private_url !== undefined)) invalidResponse('Deleted asset response contains a delivery URL.');
@@ -80,8 +83,7 @@ export function upload(value: unknown, accepted = false): Omit<UploadAccepted, '
 }
 export function uploadAsset(value: unknown): UploadAsset {
   const v = record(value), result = upload(v);
-  if (number(v.kompressd_size, true) < 0 || typeof v.can_generate_private_url !== 'boolean') invalidResponse();
-  number(v.savings_percent);
+  if (typeof v.can_generate_private_url !== 'boolean') invalidResponse();
   return result as UploadAsset;
 }
 export function privateUrl(value: unknown): PrivateUrl {

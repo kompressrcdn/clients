@@ -61,6 +61,29 @@ def retry_context_response(handler, phase, headers_sent, release):
 
 
 class SDKTests(unittest.TestCase):
+    def test_keeps_available_upload_metrics(self):
+        avif = {'cdn_url_avif': 'https://cdn.example/ready.avif', 'avif_size': 256}
+        for kind, with_avif in (('image', True), ('image', False), ('video', False)):
+            format = 'image/webp' if kind == 'image' else 'video/mp4'
+            metrics = dict(kompressd_size=512, savings_percent=50, output_format=format)
+            details = dict(metrics, **avif) if with_avif else metrics
+            initial = dict(FIXTURE['accepted'], asset_type=kind)
+            ready = dict(FIXTURE['processed'], asset_type=kind, **details)
+            reused = dict(initial, status='processed', **details)
+            responses = [initial, ready, reused]
+            with self.subTest(kind=kind, with_avif=with_avif), Server(lambda r, n: envelope(responses[n - 1])) as server:
+                client = make(server)
+                fresh = client.upload_bytes(b'fixture', 'upload.bin')
+                self.assertEqual(fresh['status'], 'processing')
+                self.assertFalse(fresh.keys() & (metrics.keys() | avif.keys()))
+                for result in (client.wait_until_ready(fresh['id']), client.upload_bytes(b'fixture', 'upload.bin')):
+                    self.assertEqual(result['id'], fresh['id'])
+                    self.assertEqual(result['status'], 'processed')
+                    self.assertEqual(result['asset_type'], kind)
+                    self.assertEqual({key: result[key] for key in details}, details)
+                    if not with_avif:
+                        self.assertFalse(result.keys() & avif.keys())
+
     def test_partial_upload_error_recovery(self):
         for status in (403, 409, 500):
             for asset_id in (42, 0, -1, 1.5, '42', None, 2**53):

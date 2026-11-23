@@ -30,6 +30,10 @@ public final class Models {
         String inputFormat, String outputFormat, String createdAt) { this(id, status, deletionStatus, visibility, originalName, originalSize, assetType, deletionRequestedAt, cdnUrl, cdnUrlAvif, privateUrl, privateUrlExpiresAt, data, externalId, options, quality, warning, kompressdSize, savingsPercent, canGeneratePrivateUrl, inputFormat, outputFormat, createdAt, null); }
         @Override public String toString() { return "UploadAsset[id=" + id + ", status=" + status + "]"; }
     }
+    /** Accepted upload with optional rendition metrics for a reused asset. */
+    public record UploadReceipt(UploadAccepted upload, Long kompressdSize, Double savingsPercent, String outputFormat, Long avifSize) {}
+    /** Upload status with the size of the optional public AVIF rendition. */
+    public record UploadStatus(UploadAsset asset, Long avifSize) {}
     public record PrivateUrl(long assetId, String variant, String privateUrl, String expiresAt, int expiresIn) {
         @Override public String toString() { return "PrivateUrl[assetId=" + assetId + ", variant=" + variant + "]"; }
     }

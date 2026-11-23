@@ -178,6 +178,12 @@ def upload(value: Any, *, accepted: bool = False) -> dict[str, Any]:
     if 'passthrough' in v and type(v['passthrough']) is not bool:
         invalid_response()
     optional_strings(v, ('deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at'))
+    if 'avif_size' in v and integer(v['avif_size']) < 1:
+        invalid_response()
+    if ('kompressd_size' in v or not accepted) and integer(v.get('kompressd_size')) < 0:
+        invalid_response()
+    if 'savings_percent' in v or not accepted:
+        number(v.get('savings_percent'))
     safe_urls(v)
     if v['visibility'] == 'private' and any(k in v for k in ('cdn_url', 'cdn_url_avif')):
         invalid_response('Private asset response contains a public URL.')
@@ -202,9 +208,8 @@ def upload_accepted(value: Any) -> UploadAccepted:
 
 def upload_asset(value: Any) -> UploadAsset:
     v = upload(value)
-    if integer(v.get('kompressd_size')) < 0 or type(v.get('can_generate_private_url')) is not bool:
+    if type(v.get('can_generate_private_url')) is not bool:
         invalid_response()
-    number(v.get('savings_percent'))
     return cast(UploadAsset, v)
 
 

@@ -26,6 +26,10 @@ Default management timeout: 30 seconds. Upload timeout: 10 minutes. GET retries:
 
 Asset IDs are positive `long` values up to 9007199254740991, matching the shared contract. Project/user/key record IDs supplied to methods are UUID strings. Upload listing needs `projectId`; uploads and lifecycle operations do not.
 
+Use `uploadFileWithRenditions` or `uploadBytesWithRenditions` to receive an `UploadReceipt`. It contains the existing `UploadAccepted` record via `upload()` plus optional `kompressdSize()`, `savingsPercent()`, `outputFormat()`, and `avifSize()`. The overload with options accepts `null` to infer the content type.
+
+`getUploadStatusWithRenditions`, `waitUntilReadyWithRenditions`, `listUploadsWithRenditions`, and `iterateUploadsWithRenditions` return `UploadStatus` values with the existing `UploadAsset` record via `asset()` and optional `avifSize()`. The existing records expose `cdnUrlAvif()`. Sizes are bytes.
+
 `Options.Upload(visibility, quality, data, privateUrlExpiresIn)` accepts `public`/`private`, video quality `480p`/`720p`/`1080p`/`4k`, a map of up to five scalar data fields and optional initial private-link lifetime 60–604800 seconds. Metadata keys are trimmed, unique and 1–64 UTF-8 bytes; string values are limited to 512 bytes. Values may also be finite numbers, booleans or null. Encoded upload data is capped at 4096 bytes; platform metadata at 8192. Multipart options always precede the file.
 
 `Options.Wait(timeout, pollInterval, cancellation)` defaults to two minutes and a two-second poll interval (maximum 30 seconds). It requires active deletion state. Processed public files need a CDN URL; processed private files need `canGeneratePrivateUrl=true`. Failed/unprocessable/unknown states produce `PROCESSING_FAILED`; deleting/deleted states produce `ASSET_DELETED`. Readiness does not automatically mint a private link.

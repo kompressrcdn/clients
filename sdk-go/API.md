@@ -44,7 +44,9 @@ Except the iterator, each method returns `(result, error)`. IDs are `int64` rest
 
 `CustomerData` accepts up to five scalar strings, finite numbers, booleans or nil values. Trimmed keys must be unique and contain 1–64 UTF-8 bytes; string values support 512 bytes. JSON is capped at 4096 bytes for upload metadata and 8192 for platform metadata. Nested structures are rejected.
 
-`UploadAccepted.ID` is normalized from wire `asset_id`. It includes processing/deletion state, visibility, original filename/size, type and optional delivery/metadata fields. `UploadAsset` embeds these and adds `KompressdSize`, `SavingsPercent`, `CanGeneratePrivateURL`, optional formats and creation time. Existing status/list records may omit the original name; the Go string is then empty. Private assets cannot contain public URLs, and inactive assets cannot contain delivery URLs.
+`UploadAccepted.ID` is normalized from wire `asset_id`. Use `UploadFileWithRenditions`, `UploadBytesWithRenditions`, or `UploadReaderWithRenditions` to receive an `UploadReceipt` with optional `KompressdSize`, `SavingsPercent`, `OutputFormat`, and `AVIFSize`. Pass an empty content type to infer it from the filename.
+
+`GetUploadStatusWithRenditions`, `WaitUntilReadyWithRenditions`, `ListUploadsWithRenditions`, and `IterateUploadsWithRenditions` return `UploadStatus` values with optional `AVIFSize`. Both new results embed their existing response type, including its `CDNURLAVIF`. Sizes are bytes.
 
 `WaitOptions` contains `Timeout` (default two minutes) and `PollInterval` (default two seconds, maximum 30 seconds). Ready public assets require a public URL; ready private assets must support signing. Failed, unprocessable or unknown processing returns `PROCESSING_FAILED`; inactive deletion returns `ASSET_DELETED`. A stopped wait returns `WAIT_TIMEOUT`/`WAIT_CANCELLED` and retains the asset ID. It never signs or uploads automatically.
 
