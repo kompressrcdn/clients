@@ -77,7 +77,7 @@ export class KompressrClient {
     if (!this.projectId) throw new KompressrError('Set KOMPRESSR_PROJECT_ID to list uploads; other file operations need only the API key.', { kind: 'validation', code: 'PROJECT_ID_REQUIRED' });
     return { success: true, ...await this.requireSDK().listUploads({ ...filters, limit }) };
   }
-  async generatePrivateUrl(id: string | number, expiresIn = 3600, variant: PrivateURLVariant = 'webp'): Promise<PrivateURLResponse> {
+  async generatePrivateUrl(id: string | number, expiresIn = 3600, variant?: PrivateURLVariant): Promise<PrivateURLResponse> {
     return { success: true, data: await this.requireSDK().generatePrivateUrl(this.id(id), { expiresIn, variant }) };
   }
   getAssetDeletionStatus(id: string | number): Promise<AssetState> { return this.requireSDK().getAsset(this.id(id)); }

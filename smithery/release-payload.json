@@ -280,7 +280,6 @@
               "maximum": 604800
             },
             "variant": {
-              "default": "webp",
               "type": "string",
               "enum": [
                 "webp",
