@@ -178,8 +178,8 @@ class ClientTest < Minitest::Test
     private_asset = asset(visibility: 'private', can_generate_private_url: true).reject { |k, _| k == 'cdn_url' }
     s = server do |request|
       if request[:target].end_with?('/private-url')
-        assert_equal({ 'expires_in' => 60, 'variant' => 'avif' }, JSON.parse(request[:body]))
-        [200, {}, envelope({ 'asset_id' => 41, 'variant' => 'avif', 'private_url' => 'https://cdn.example/private?token=example', 'expires_at' => '2030-01-01T00:01:00Z', 'expires_in' => 60 })]
+        variant = JSON.parse(request[:body]).fetch('variant', 'avif')
+        [200, {}, envelope({ 'asset_id' => 41, 'variant' => variant, 'private_url' => 'https://cdn.example/private?token=example', 'expires_at' => '2030-01-01T00:01:00Z', 'expires_in' => 60 })]
       else
         [200, {}, envelope(private_asset)]
       end
@@ -187,7 +187,11 @@ class ClientTest < Minitest::Test
     c = client(s)
     assert_equal 'private', c.wait_until_ready(41)['visibility']
     assert_equal 1, s.requests.size
-    assert_equal 'avif', c.generate_private_url(41, expires_in: 60, variant: 'avif')['variant']
+    [nil, 'avif', 'webp'].each do |variant|
+      options = variant.nil? ? {} : { variant: variant }
+      assert_equal variant || 'avif', c.generate_private_url(41, expires_in: 60, **options)['variant']
+      assert_equal({ 'expires_in' => 60 }.merge(options.transform_keys(&:to_s)), JSON.parse(s.requests.last[:body]))
+    end
   end
 
   def test_wait_terminal_states_and_deletion

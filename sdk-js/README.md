@@ -70,6 +70,8 @@ const link = await files.generatePrivateUrl(accepted.id, { expiresIn: 3600 });
 return { url: link.private_url, expiresAt: link.expires_at };
 ```
 
+Omit `variant` to sign the primary file. With SDK 1.1.0, pass `{ variant: 'avif' }` to sign an AVIF-only image.
+
 Private responses never provide a public CDN URL. Generate a fresh URL after processing because an initial acceptance URL can expire while the job runs. URL lifetime is 60–604800 seconds. Expiring a URL does not delete its file, and possession of a valid signed URL grants delivery access for its permitted lifetime. Keep these links out of ordinary logs.
 
 ## Listing and deletion

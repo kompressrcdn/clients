@@ -72,7 +72,7 @@ class KompressrClient:
     def wait_until_ready(self, asset_id: int, *, timeout: float=120, poll_interval: float=2, cancel: CancellationToken | None=None) -> UploadAsset:
         return _run(self._async.wait_until_ready(asset_id, timeout=timeout, poll_interval=poll_interval, cancel=cancel))
 
-    def generate_private_url(self, asset_id: int, *, expires_in: int=3600, variant: Literal['webp', 'avif']='webp', timeout: float | None=None, cancel: CancellationToken | None=None) -> PrivateUrl:
+    def generate_private_url(self, asset_id: int, *, expires_in: int=3600, variant: Literal['webp', 'avif'] | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> PrivateUrl:
         return _run(self._async.generate_private_url(asset_id, expires_in=expires_in, variant=variant, timeout=timeout, cancel=cancel))
 
     def list_uploads(self, *, project_id: str | None=None, page: int=1, limit: int=20, visibility: Visibility | None=None, external_id: str | None=None, data: dict[str, str] | None=None, status: str | int | None=None, deletion_status: DeletionStatus | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> Page[UploadAsset]:

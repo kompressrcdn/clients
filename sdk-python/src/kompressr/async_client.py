@@ -292,20 +292,23 @@ class AsyncKompressrClient:
             raise KompressrCancelledError(code='WAIT_CANCELLED', asset_id=asset_id) from None
 
     async def generate_private_url(self, asset_id: int, *, expires_in: int = 3600,
-                                   variant: Literal['webp', 'avif'] = 'webp', timeout: float | None = None,
+                                   variant: Literal['webp', 'avif'] | None = None, timeout: float | None = None,
                                    cancel: CancellationToken | None = None) -> PrivateUrl:
         v.positive(asset_id, 'asset_id')
         v.positive(expires_in, 'expires_in', 604800)
         if expires_in < 60:
             invalid('Private URL lifetime must be at least 60 seconds.')
-        v.enum_input(variant, ('webp', 'avif'), 'variant')
+        body: dict[str, Any] = {'expires_in': expires_in}
+        if variant is not None:
+            v.enum_input(variant, ('webp', 'avif'), 'variant')
+            body['variant'] = variant
         def parse(value: Any) -> PrivateUrl:
             result = v.private_url(v.data(value))
             if result['asset_id'] != asset_id:
                 invalid_response('API returned a different asset ID.')
             return result
         return await self._transport.request(f'/api/upload/{asset_id}/private-url', method='POST',
-            body={'expires_in': expires_in, 'variant': variant}, parse=parse, asset_id=asset_id, timeout=timeout, cancel=cancel)
+            body=body, parse=parse, asset_id=asset_id, timeout=timeout, cancel=cancel)
 
     async def list_uploads(self, *, project_id: str | None = None, page: int = 1, limit: int = 20,
                            visibility: Visibility | None = None, external_id: str | None = None,

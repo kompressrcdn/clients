@@ -31,7 +31,7 @@ public sealed class WaitOptions : RequestOptions
 public sealed class PrivateUrlOptions : RequestOptions
 {
     public int ExpiresIn { get; init; } = 3600;
-    public string Variant { get; init; } = "webp";
+    public string? Variant { get; init; }
 }
 public class PageOptions : RequestOptions
 {

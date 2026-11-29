@@ -175,7 +175,9 @@ public final class KompressrClient implements AutoCloseable {
     public PrivateUrl generatePrivateUrl(long id, Options.Signing options) { return generatePrivateUrl(id, options, Options.Request.DEFAULT); }
     public PrivateUrl generatePrivateUrl(long id, Options.Signing supplied, Options.Request request) {
         Validation.id(id); var options = supplied == null ? Options.Signing.DEFAULT : supplied;
-        var body = Map.of("expires_in", ttl(options.expiresIn()), "variant", Validation.choice(options.variant() == null ? "webp" : options.variant(), "webp", "avif"));
+        var body = new LinkedHashMap<String, Object>();
+        body.put("expires_in", ttl(options.expiresIn()));
+        if (options.variant() != null) body.put("variant", Validation.choice(options.variant(), "webp", "avif"));
         return transport.request("POST", "/api/upload/" + id + "/private-url", Transport.json(body), request, false, id, false, root -> {
             var result = Validation.privateUrl(Validation.data(root)); Validation.shape(result.assetId() == id); return result;
         });

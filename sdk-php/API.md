@@ -26,7 +26,7 @@ A request options array accepts `timeoutMs` and `cancel` (a nonblocking `callabl
 | `uploadBytes(string $bytes, string $filename, array $options = []): array` | Uploads a PHP binary string; returns acceptance |
 | `getUploadStatus($id, array $options = []): array` | Returns a validated upload asset |
 | `waitUntilReady($id, array $options = []): array` | Returns a processed, deliverable upload asset; `timeoutMs` defaults to 120000 and `pollIntervalMs` to 2000 (maximum 30000) |
-| `generatePrivateUrl($id, array $options = []): array` | `expiresIn` defaults to 3600 seconds (60–604800); `variant` is `webp` or `avif` |
+| `generatePrivateUrl($id, array $options = []): array` | `expiresIn` defaults to 3600 seconds (60–604800); omit `variant` to sign the primary or select `webp` or `avif` |
 | `listUploads(array $options = []): array` | Page of upload assets; requires a UUID `projectId` here or in configuration |
 | `iterateUploads(array $options = []): Generator` | Lazily fetches and yields upload rows, validating page advancement |
 | `listAssets(array $options = []): array` | Page of managed assets, including deletion state |

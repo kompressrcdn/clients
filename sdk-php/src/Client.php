@@ -130,8 +130,9 @@ final class Client
     {
         $id = V::id($id); $ttl = V::positive($options['expiresIn'] ?? 3600, 'expiresIn', 604800);
         if ($ttl < 60) V::invalid('Private URL lifetime must be at least 60 seconds.');
-        $variant = V::choice($options['variant'] ?? 'webp', ['webp', 'avif'], 'variant');
-        return $this->transport->request("/api/upload/$id/private-url", 'POST', V::json(['expires_in' => $ttl, 'variant' => $variant]), $options, static function (#[\SensitiveParameter] $value) use ($id): array {
+        $body = ['expires_in' => $ttl];
+        if (isset($options['variant'])) $body['variant'] = V::choice($options['variant'], ['webp', 'avif'], 'variant');
+        return $this->transport->request("/api/upload/$id/private-url", 'POST', V::json($body), $options, static function (#[\SensitiveParameter] $value) use ($id): array {
             $out = V::privateUrl(V::success($value)->data ?? null);
             if ($out['asset_id'] !== $id) V::response('API returned a different asset ID.'); return $out;
         }, assetId: $id);

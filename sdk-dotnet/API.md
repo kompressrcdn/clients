@@ -44,7 +44,7 @@ Asset IDs are positive integers no greater than 9,007,199,254,740,991. Bulk dele
 
 `WaitOptions.Timeout` defaults to 120 seconds for the entire wait; `PollInterval` defaults to 2 seconds, at most 30 seconds. Each status request also has the client's management deadline. A processed public asset needs a CDN URL; a private one must permit signing. Failed, unprocessable and unknown states raise `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. Resuming a wait checks the saved asset ID without uploading or signing again.
 
-`PrivateUrlOptions.ExpiresIn` defaults to 3600 seconds (60–604800 allowed). `Variant` defaults to `webp`; `avif` requires service availability. Store or return `.Url` only to the intended caller.
+`PrivateUrlOptions.ExpiresIn` defaults to 3600 seconds (60–604800 allowed). Omit `Variant` to sign the primary, or select an available `webp` or `avif`. Store or return `.Url` only to the intended caller.
 
 ## Pagination and lifecycle models
 

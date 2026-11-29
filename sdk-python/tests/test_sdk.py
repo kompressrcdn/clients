@@ -215,7 +215,7 @@ class SDKTests(unittest.TestCase):
         accepted.update(visibility='private')
         private = {k: v for k, v in processed(visibility='private', can_generate_private_url=True).items() if k != 'cdn_url'}
         signed = {'asset_id': 42, 'variant': 'avif', 'private_url': 'https://cdn.example/private?signature=fixture', 'expires_at': '2030-01-01T00:00:00Z', 'expires_in': 120}
-        responses = [envelope(accepted), envelope(private), envelope(signed)]
+        responses = [envelope(accepted), envelope(private), envelope(signed), envelope(signed), envelope(dict(signed, variant='webp'))]
         with Server(lambda r, n: responses[n - 1]) as server:
             client = make(server)
             receipt = client.upload_bytes(b'fixture', 'fixture.png', visibility='private')
@@ -224,6 +224,10 @@ class SDKTests(unittest.TestCase):
             self.assertEqual(len(server.requests), 2)
             self.assertEqual(client.generate_private_url(42, expires_in=120, variant='avif'), signed)
             self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120, 'variant': 'avif'})
+            self.assertEqual(client.generate_private_url(42, expires_in=120), signed)
+            self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120})
+            self.assertEqual(client.generate_private_url(42, expires_in=120, variant='webp')['variant'], 'webp')
+            self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120, 'variant': 'webp'})
 
     def test_pagination_filters_lazy_progression(self):
         def respond(request, count):

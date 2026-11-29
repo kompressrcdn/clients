@@ -43,7 +43,7 @@ Upload keyword arguments: `visibility='public'|'private'` (server default if omi
 
 `wait_until_ready` accepts `timeout=120`, `poll_interval=2` (positive seconds, maximum 30) and `cancel`. A timeout raises `WAIT_TIMEOUT`; cancellation raises `WAIT_CANCELLED`. Both preserve `asset_id`. Failed, unprocessable or unknown processing raises `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. A processed public asset must have a delivery URL; a private one must be eligible to generate a link. Waiting never reuploads or signs automatically. The total wait deadline also bounds any in-flight status request and its retries. An earlier per-request deadline can surface as `REQUEST_TIMEOUT`, still with the saved asset ID.
 
-`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'` (default `webp`), plus request options. The server rejects unprocessed/public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
+`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'` (omit to sign the primary), plus request options. The server rejects unprocessed/public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
 
 `UploadAccepted` requires `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. The wire `asset_id` is normalized to `id`. Optional fields include delivery URLs, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, `warning`, `deletion_requested_at`.
 

@@ -405,13 +405,14 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 		ttl = 3600
 	}
 	variant := o.Variant
-	if variant == "" {
-		variant = "webp"
-	}
-	if ttl < 60 || ttl > 604800 || (variant != "webp" && variant != "avif") {
+	if ttl < 60 || ttl > 604800 || (variant != "" && variant != "webp" && variant != "avif") {
 		return zero, invalid("Use a supported variant and lifetime from 60 to 604800 seconds.")
 	}
-	r, e := jsonRequest("POST", fmt.Sprintf("/api/upload/%d/private-url", id), map[string]any{"expires_in": ttl, "variant": variant}, o.RequestOptions)
+	body := map[string]any{"expires_in": ttl}
+	if variant != "" {
+		body["variant"] = variant
+	}
+	r, e := jsonRequest("POST", fmt.Sprintf("/api/upload/%d/private-url", id), body, o.RequestOptions)
 	if e != nil {
 		return zero, e
 	}

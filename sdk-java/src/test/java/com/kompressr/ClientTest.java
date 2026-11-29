@@ -195,6 +195,23 @@ class ClientTest {
             assertEquals(1, calls.get());
         }
     }
+    @Test void signingPreservesOmissionAndExplicitFormats() throws Exception {
+        var requests = new java.util.concurrent.ConcurrentLinkedQueue<JsonNode>();
+        serve(x -> {
+            var body = Validation.JSON.readTree(x.getRequestBody());
+            requests.add(body);
+            send(x, 200, envelope(Map.of("asset_id", 42, "variant", body.path("variant").asText("avif"),
+                    "private_url", "https://cdn.example/signed", "expires_at", "2030-01-01T00:00:00Z", "expires_in", 3600)));
+        });
+        try (var client = client()) {
+            assertEquals("avif", client.generatePrivateUrl(42).variant());
+            assertFalse(requests.remove().has("variant"));
+            for (String format : List.of("webp", "avif")) {
+                assertEquals(format, client.generatePrivateUrl(42, new Options.Signing(null, format)).variant());
+                assertEquals(format, requests.remove().get("variant").asText());
+            }
+        }
+    }
     @Test void privateReadinessAndFreshSigning() throws Exception {
         AtomicInteger polls = new AtomicInteger();
         serve(x -> {

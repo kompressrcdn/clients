@@ -149,7 +149,7 @@ public sealed class KompressrClient
         Validation.Id(id);
         options ??= new();
         if (options.ExpiresIn is < 60 or > 604800) throw KompressrException.Invalid("Private URL lifetime must be from 60 to 604800 seconds.");
-        Validation.Choice(options.Variant, "webp", "avif");
+        if (options.Variant is not null) Validation.Choice(options.Variant, "webp", "avif");
         return transport.SendAsync($"/api/upload/{id}/private-url", HttpMethod.Post, body => Validation.SignedUrl(body, id), options, cancellationToken,
             Transport.Json(new { expires_in = options.ExpiresIn, variant = options.Variant }), assetId: id);
     }

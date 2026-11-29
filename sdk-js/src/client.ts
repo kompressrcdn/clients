@@ -116,10 +116,10 @@ export class KompressrClient {
   }
   async generatePrivateUrl(id: number, options: RequestOptions & { expiresIn?: number; variant?: 'webp' | 'avif' } = {}) {
     const expires = positive(options.expiresIn ?? 3600, 'expiresIn', 604800);
-    if (expires < 60 || !['webp', 'avif'].includes(options.variant ?? 'webp')) invalid('Use a supported variant and lifetime from 60 to 604800 seconds.');
+    if (expires < 60 || (options.variant !== undefined && !['webp', 'avif'].includes(options.variant))) invalid('Use a supported variant and lifetime from 60 to 604800 seconds.');
     const requestedId = assetId(id);
     return this.transport.mutate(`/api/upload/${requestedId}/private-url`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expires_in: expires, variant: options.variant ?? 'webp' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expires_in: expires, variant: options.variant }),
     }, value => {
       const response = record(value);
       if (response.success !== true) invalidResponse();

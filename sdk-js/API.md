@@ -47,7 +47,7 @@ Asset IDs are positive safe JS integers. Platform/project/key identifiers are UU
 | `uploadBlob(blob, filename, options?)` | Blob, filename, `UploadOptions` | `UploadAccepted`; explicit filename; invalid/control-character names rejected |
 | `getUploadStatus(id, options?)` | Numeric asset ID, `RequestOptions` | `UploadAsset`; server-reported current processing/deletion/delivery state |
 | `waitUntilReady(id, options?)` | Numeric ID, `WaitOptions` | Active processed `UploadAsset`; fails on terminal/deleting state or deadline/cancellation |
-| `generatePrivateUrl(id, options?)` | Numeric ID, `RequestOptions` plus `expiresIn?`, `variant?` | `PrivateUrl`; only processed private files; variant `webp` default or available `avif` |
+| `generatePrivateUrl(id, options?)` | Numeric ID, `RequestOptions` plus `expiresIn?`, `variant?` | `PrivateUrl`; only processed private files; omit `variant` to sign the primary, or select an available `webp` or `avif` |
 
 Uploads require `upload`; status/waiting require `status`; signing requires `private_url` on a scoped key. Plan/project policy and identity ownership are enforced by the server. A filename does not establish format support or upload entitlement.
 

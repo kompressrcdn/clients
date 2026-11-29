@@ -34,7 +34,7 @@ Use `uploadFileWithRenditions` or `uploadBytesWithRenditions` to receive an `Upl
 
 `Options.Wait(timeout, pollInterval, cancellation)` defaults to two minutes and a two-second poll interval (maximum 30 seconds). It requires active deletion state. Processed public files need a CDN URL; processed private files need `canGeneratePrivateUrl=true`. Failed/unprocessable/unknown states produce `PROCESSING_FAILED`; deleting/deleted states produce `ASSET_DELETED`. Readiness does not automatically mint a private link.
 
-`Options.Signing(expiresIn, variant)` defaults to 3600 seconds and `webp`; TTL is 60–604800 and variant is `webp` or `avif`. Availability, ownership and processing are enforced by the service.
+`Options.Signing(expiresIn, variant)` defaults to 3600 seconds and signs the primary; TTL is 60–604800 and variant is `webp` or `avif`. Availability, ownership and processing are enforced by the service.
 
 `Options.UploadFilters(projectId, page, limit, visibility, status, externalId, data, deletionStatus)` supports status names `pending`, `processing`, `processed`, `failed`, `unprocessable`, or string numbers `1`–`6`; data filter values must be strings. `Options.AssetFilters(page, limit, deletionStatus)` supports lifecycle listing. Pagination defaults to page 1, limit 20, with maximum limit 100. Deletion states are `active`, `deleting`, `deleted`, `legacy_deleted`; omitted selects the server's active default. `externalId` supports up to 512 UTF-8 bytes. The iterator fetches each page on demand with its own finite request budget and stops if iteration stops. Offset pagination is not an immutable snapshot under concurrent changes.
 

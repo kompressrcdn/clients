@@ -90,6 +90,7 @@ describe('SDK contract and normal follow-up actions', () => {
     expect(first.cdn_url).toBeUndefined();
     const ready = await files.waitUntilReady(first.id); expect(ready.visibility).toBe('private');
     const signed = await files.generatePrivateUrl(first.id); expect(signed.private_url).toContain('/fresh');
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({ expires_in: 3600 });
     expect(fetch.mock.calls[2][0]).toBe('https://kompressr.com/api/upload/42/private-url');
   });
   it('pages through upload-only results and encodes identity/metadata/deletion/status filters', async () => {

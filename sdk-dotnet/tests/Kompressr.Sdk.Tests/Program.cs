@@ -179,6 +179,22 @@ internal static class Program
             Check(upload.Requests.Count == 1 && management.Requests.Count == 2);
             Check(!link.ToString()!.Contains("signature", StringComparison.Ordinal));
         });
+        await Run("signing preserves an omitted variant and explicit formats", async () =>
+        {
+            await using var server = new FixtureServer(request => {
+                using var body = JsonDocument.Parse(request.Body);
+                var variant = body.RootElement.TryGetProperty("variant", out var selected) ? selected.GetString() : "avif";
+                return Reply.Json(new { success = true, data = new { asset_id = 42, variant, private_url = "https://cdn.example/signed", expires_at = "2030-01-01T00:00:00Z", expires_in = 3600 } });
+            });
+            var client = Client(server);
+            foreach (var format in new string?[] { null, "webp", "avif" }) {
+                var signed = await client.GeneratePrivateUrlAsync(42, new() { Variant = format });
+                Check(signed.Variant == (format ?? "avif"));
+                using var body = JsonDocument.Parse(server.Requests.Last().Body);
+                Check(body.RootElement.TryGetProperty("variant", out var selected) == (format is not null));
+                if (format is not null) Check(selected.GetString() == format);
+            }
+        });
         await Run("upload media types and visibility recovery", async () =>
         {
             await using var server = new FixtureServer(_ => Accepted());

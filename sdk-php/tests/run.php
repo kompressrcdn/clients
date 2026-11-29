@@ -169,7 +169,14 @@ try {
         $link = ['asset_id' => 42, 'variant' => 'webp', 'private_url' => 'https://cdn.example/private?signature=fixture', 'expires_at' => '2030-01-01T00:00:00Z', 'expires_in' => 60];
         $server = new FixtureServer([['json' => ['success' => true, 'data' => $private]], ['json' => ['success' => true, 'data' => $link]]]);
         $c = $server->client(); check($c->waitUntilReady(42)['visibility'] === 'private'); check($c->generatePrivateUrl(42, ['expiresIn' => 60]) === $link);
-        check(json_decode($server->requests()[1]['body'], true) === ['expires_in' => 60, 'variant' => 'webp']);
+        check(json_decode($server->requests()[1]['body'], true) === ['expires_in' => 60]);
+        foreach ([null, 'avif', 'webp'] as $variant) {
+            $link['variant'] = $variant ?? 'avif';
+            $server = fixtureServer(['success' => true, 'data' => $link]);
+            $options = $variant === null ? [] : ['variant' => $variant];
+            check($server->client()->generatePrivateUrl(42, $options) === $link);
+            check(json_decode($server->requests()[0]['body'], true) === ['expires_in' => 3600] + $options);
+        }
     });
     test('list filters and lazy page iteration', function () use ($fixture): void {
         $second = $fixture['processed']; $second['id'] = 43;

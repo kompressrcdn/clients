@@ -271,7 +271,7 @@ func TestPrivateFileLifecycle(t *testing.T) {
 		case "/api/upload/42/private-url":
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
-			if body["expires_in"] != float64(3600) || body["variant"] != "webp" {
+			if body["expires_in"] != float64(3600) || len(body) != 1 {
 				t.Error(body)
 			}
 			respond(w, envelope(map[string]any{"asset_id": 42, "variant": "webp", "private_url": "https://cdn.example/fresh?s=fixture", "expires_at": "2030-01-01T00:00:00Z", "expires_in": 3600}))
@@ -295,6 +295,30 @@ func TestPrivateFileLifecycle(t *testing.T) {
 		t.Fatal(methods)
 	}
 }
+func TestSigningSelectsOnlyExplicitVariants(t *testing.T) {
+	for _, variant := range []string{"", "webp", "avif"} {
+		c := files(t, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			value, present := body["variant"]
+			if present != (variant != "") || present && value != variant {
+				t.Error(body)
+			}
+			primary := variant
+			if primary == "" {
+				primary = "avif"
+			}
+			respond(w, envelope(map[string]any{"asset_id": 42, "variant": primary, "private_url": "https://cdn.example/signed", "expires_at": "2030-01-01T00:00:00Z", "expires_in": 3600}))
+		})
+		link, err := c.GeneratePrivateURL(background, 42, PrivateURLOptions{Variant: variant})
+		if err != nil || variant == "" && link.Variant != "avif" {
+			t.Fatal(link, err)
+		}
+	}
+}
+
 func TestUploadBytesSelectedSlice(t *testing.T) {
 	var got []byte
 	c := files(t, func(w http.ResponseWriter, r *http.Request) {

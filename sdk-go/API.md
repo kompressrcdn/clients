@@ -50,7 +50,7 @@ Except the iterator, each method returns `(result, error)`. IDs are `int64` rest
 
 `WaitOptions` contains `Timeout` (default two minutes) and `PollInterval` (default two seconds, maximum 30 seconds). Ready public assets require a public URL; ready private assets must support signing. Failed, unprocessable or unknown processing returns `PROCESSING_FAILED`; inactive deletion returns `ASSET_DELETED`. A stopped wait returns `WAIT_TIMEOUT`/`WAIT_CANCELLED` and retains the asset ID. It never signs or uploads automatically.
 
-`PrivateURLOptions` embeds `RequestOptions`, with `ExpiresIn` (default 3600; 60–604800 seconds) and `Variant` (`webp` default or `avif`). `PrivateURL` contains `AssetID`, `Variant`, `PrivateURL`, `ExpiresAt`, and `ExpiresIn`. Signing requires a processed private asset and appropriate permission.
+`PrivateURLOptions` embeds `RequestOptions`, with `ExpiresIn` (default 3600; 60–604800 seconds) and `Variant` (empty signs the primary, or select `webp` or `avif`). `PrivateURL` contains `AssetID`, `Variant`, `PrivateURL`, `ExpiresAt`, and `ExpiresIn`. Signing requires a processed private asset and appropriate permission.
 
 ## Listing and deletion
 
