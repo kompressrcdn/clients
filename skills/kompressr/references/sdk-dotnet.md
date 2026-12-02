@@ -3,7 +3,7 @@
 .NET 8+. Use in ASP.NET Core, workers and console applications. Browser-hosted Blazor WebAssembly is not a trusted place for project credentials; call a backend.
 
 ```sh
-dotnet add package Kompressr.Sdk --version 0.2.0
+dotnet add package Kompressr.Sdk --version 0.3.0
 ```
 
 Finish helper; the caller already holds the accepted ID. Provide an async persistence callback that commits the ID:

@@ -1,6 +1,6 @@
 # SDK API reference
 
-This reference describes the `1.1.0` client. Import `KompressrClient`, `PlatformClient`, `KompressrError` and the exported TypeScript types from `@kompressr/sdk`. The package provides ESM and CommonJS entry points. All methods are asynchronous unless described otherwise.
+This reference describes the `1.2.0` client. Import `KompressrClient`, `PlatformClient`, `KompressrError` and the exported TypeScript types from `@kompressr/sdk`. The package provides ESM and CommonJS entry points. All methods are asynchronous unless described otherwise.
 
 ## Constructor
 

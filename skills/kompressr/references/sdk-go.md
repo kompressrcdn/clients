@@ -3,7 +3,7 @@
 Go 1.24+. Standard-library runtime dependencies; compatible with ordinary Go HTTP frameworks, jobs and CLI programs.
 
 ```sh
-go get github.com/kompressrcdn/clients/sdk-go@v0.2.0
+go get github.com/kompressrcdn/clients/sdk-go@v0.3.0
 ```
 
 Finish helper; the caller constructs a client with `kompressr.New(kompressr.Config{APIKey: ...})`, retains the accepted ID and supplies durable persistence:
