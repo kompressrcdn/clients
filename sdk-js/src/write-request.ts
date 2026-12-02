@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { Readable, pipeline } from 'node:stream';
+import { PassThrough, Readable, pipeline } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate, createInflateRaw } from 'node:zlib';
 
 const escapeField = (value: string) => value.replaceAll('"', '%22').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
@@ -61,7 +61,9 @@ async function* inflateResponse(chunks: AsyncIterable<Buffer>) {
     yield prefix;
     yield* { [Symbol.asyncIterator]: () => iterator };
   })(), { objectMode: false });
-  yield* input.compose(zlib ? createInflate() : createInflateRaw());
+  const decoder = zlib ? createInflate() : createInflateRaw();
+  pipeline(input, decoder, () => {});
+  yield* decoder;
 }
 
 function responseFrom(incoming: IncomingMessage) {
@@ -80,7 +82,8 @@ function responseFrom(incoming: IncomingMessage) {
     const type = encoding.trim();
     if (!type || type === 'identity') continue;
     if (type === 'deflate') {
-      body = body.compose<Readable>(inflateResponse);
+      // A cancelled response reader destroys the decoder. Keep that error owned by the pipeline.
+      body = pipeline(body, inflateResponse, new PassThrough(), () => {});
       continue;
     }
     const decoder = type === 'gzip' || type === 'x-gzip' ? createGunzip() :
