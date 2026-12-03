@@ -43,11 +43,13 @@ Upload keyword arguments: `visibility='public'|'private'` (server default if omi
 
 `wait_until_ready` accepts `timeout=120`, `poll_interval=2` (positive seconds, maximum 30) and `cancel`. A timeout raises `WAIT_TIMEOUT`; cancellation raises `WAIT_CANCELLED`. Both preserve `asset_id`. Failed, unprocessable or unknown processing raises `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. A processed public asset must have a delivery URL; a private one must be eligible to generate a link. Waiting never reuploads or signs automatically. The total wait deadline also bounds any in-flight status request and its retries. An earlier per-request deadline can surface as `REQUEST_TIMEOUT`, still with the saved asset ID.
 
-`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'` (default `webp`), plus request options. The server rejects unprocessed/public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
+`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'` (omit to sign the primary), plus request options. The server rejects unprocessed/public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
 
 `UploadAccepted` requires `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. The wire `asset_id` is normalized to `id`. Optional fields include delivery URLs, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, `warning`, `deletion_requested_at`.
 
-`UploadAsset` adds `kompressd_size`, `savings_percent`, `can_generate_private_url`; `original_name` is optional or empty for older records. Optional `input_format`, `output_format` and `created_at` may be returned. Sizes are bytes. Processing states are `pending`, `processing`, `processed`, `failed`, `unprocessable`, `unknown`; deletion is independent (`active`, `deleting`, `deleted`, `legacy_deleted`). Private assets cannot contain public URLs; nonactive assets cannot contain delivery URLs. A pending public URL does not prove readiness.
+Reused processed receipts can include `kompressd_size`, `savings_percent`, and `output_format`. `UploadAsset` requires the primary size and savings, and adds `can_generate_private_url` and optional `input_format` and `created_at`. Older status records may omit `original_name`. Sizes are bytes. `cdn_url_avif` and `avif_size` describe an available public image rendition.
+
+Processing states are `pending`, `processing`, `processed`, `failed`, `unprocessable`, and `unknown`. Deletion is independent (`active`, `deleting`, `deleted`, `legacy_deleted`). Private assets cannot contain public URLs. Nonactive assets cannot contain delivery URLs. Check status for readiness.
 
 `PrivateUrl` contains `asset_id`, `variant`, `private_url`, `expires_at`, `expires_in`.
 
@@ -116,6 +118,8 @@ files.upload_file('archive.zip', passthrough=True)
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Set the keyword argument `content_type` on upload methods to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

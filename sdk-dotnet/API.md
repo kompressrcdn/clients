@@ -16,7 +16,7 @@ Import `Kompressr.Sdk`. All HTTP methods return `Task<T>` (or `Task` for revocat
 | `UploadTimeout` | 600 seconds |
 | `MaxReadRetries` | 2; configurable from 0 through 5 |
 
-`KompressrClient.ApiBaseUrl` and `.UploadBaseUrl` expose the resolved origins. Clients may be reused concurrently and need no disposal. Requests use fresh HTTP/1.1 connections, adding connection setup cost in exchange for explicit control of retries. Redirects, cookies, automatic authentication and transport reconnects are disabled. Normal OS proxy configuration is honored. A proxy or service can still have its own behavior outside the client.
+`KompressrClient.ApiBaseUrl` and `.UploadBaseUrl` expose the resolved origins. Clients may be reused concurrently and need no disposal. Reads share a connection pool with bounded idle and connection lifetimes. The runtime can recover a failed GET connection within the same deadline. The configured retry count bounds the SDK's own retry loop. Each request supplies its own authorization. Writes use fresh HTTP/1.1 connections. Redirects, cookies and automatic authentication are disabled. Normal OS proxy configuration is honored. A proxy or service can still have its own behavior outside the client.
 
 `RequestOptions.Timeout` overrides the constructor deadline for one call. Durations are `TimeSpan` values containing positive whole milliseconds, at most 2,147,483,647 milliseconds. Cancellation before dispatch sends nothing. File opening and OS filesystem stalls are outside HTTP deadline guarantees; only trusted regular local files are supported as paths. The SDK does not accept arbitrary `Stream` implementations.
 
@@ -40,11 +40,11 @@ Asset IDs are positive integers no greater than 9,007,199,254,740,991. Bulk dele
 
 `UploadOptions` adds `Visibility` (`public` or `private`), `Quality` (`480p`, `720p`, `1080p`, `4k`), `PrivateUrlExpiresIn` (60–604800 seconds), and `Data` (`IReadOnlyDictionary<string, object?>`). Omitted values use server defaults. Data supports at most five string, finite number, boolean or null values. Keys are trimmed, unique after trimming and at most 64 UTF-8 bytes; string values support 512 bytes. Upload data's encoded JSON limit is 4096 bytes. Multipart fields always precede the file. Format and plan entitlement remain service decisions.
 
-`UploadAccepted` includes `Id`, `Status`, `DeletionStatus`, `Visibility`, `OriginalName`, `OriginalSize`, `AssetType` and optional delivery/metadata fields. Its wire `asset_id` becomes `Id`. `UploadAsset` adds `KompressdSize`, `SavingsPercent` and `CanGeneratePrivateUrl`, plus optional format/timestamp fields. Historical status records can omit `OriginalName`. A public URL on a processing asset is not evidence of readiness. Private/deleted assets cannot expose public/usable delivery URLs in validated responses.
+`UploadAccepted` normalizes wire `asset_id` to `Id`. For a reused processed upload, `PrimaryRendition` can contain the optional `KompressdSize`, `SavingsPercent`, and `OutputFormat`. On `UploadAsset`, read those fields directly. Both types expose `CdnUrlAvif` and `AvifSize` when a public image rendition is available. Sizes are bytes. Check status for readiness before sharing a public URL.
 
 `WaitOptions.Timeout` defaults to 120 seconds for the entire wait; `PollInterval` defaults to 2 seconds, at most 30 seconds. Each status request also has the client's management deadline. A processed public asset needs a CDN URL; a private one must permit signing. Failed, unprocessable and unknown states raise `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. Resuming a wait checks the saved asset ID without uploading or signing again.
 
-`PrivateUrlOptions.ExpiresIn` defaults to 3600 seconds (60–604800 allowed). `Variant` defaults to `webp`; `avif` requires service availability. Store or return `.Url` only to the intended caller.
+`PrivateUrlOptions.ExpiresIn` defaults to 3600 seconds (60–604800 allowed). Omit `Variant` to sign the primary, or select an available `webp` or `avif`. Store or return `.Url` only to the intended caller.
 
 ## Pagination and lifecycle models
 
@@ -98,6 +98,8 @@ await files.UploadFileAsync("archive.zip", new() { Passthrough = true });
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Set `UploadOptions.ContentType` to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

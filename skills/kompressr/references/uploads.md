@@ -27,7 +27,7 @@ Use ordinary file/byte/stream inputs supported by the chosen SDK. Quality, forma
 
 ## Confirm success and deliver
 
-Save the asset ID for both modes. Raw HTTP uses `data.asset_id`; SDKs normalize it to their native ID field. A successful original upload returns `passthrough: true`, `status: processed`, `asset_type: file` and active deletion state. The current SDKs reject a requested original upload whose response lacks the true passthrough acknowledgment.
+Save the asset ID for both modes. Raw HTTP uses `data.asset_id`; SDKs normalize it to their native ID field. A successful original upload returns `passthrough: true`, `status: processed`, `asset_type: file` and active deletion state. The SDKs reject contradictory mode or visibility receipts and preserve the recovered asset ID for status checks. A filename infers a media type for common raster photos. Use the SDK's bare media-type override or MCP's `content_type` when an explicit type is needed.
 
 For public files, use the returned URL only after confirmed readiness. A confirmed original upload needs no processing wait. A shared application workflow can still call the existing readiness helper to check current state; it must reuse the saved ID. For optimized uploads that remain pending/processing, use the bounded wait/resume workflow.
 

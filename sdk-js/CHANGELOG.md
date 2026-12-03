@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Expose output format, sizes, and additional delivery URLs in upload results when the server provides them.
+- Sign the stored primary rendition by default. Specify WebP or AVIF to select a particular rendition.
+- Improve upload timeout and cancellation handling while preserving recoverable asset IDs.
+
 ## 1.1.0
 
 - Add optional passthrough uploads, immediate ready File results, and explicit mode confirmation with safe asset-ID recovery.

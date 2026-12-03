@@ -125,3 +125,28 @@ it.each([403,409,500])('MCP retains partial upload recovery on HTTP %s', async s
   expect(result.structuredContent).toMatchObject({ assetId: 42, mayHaveSucceeded: true });
   expect(calls).toBe(1);
 });
+
+it('signs the primary of AVIF-only and WebP uploads and forwards explicit choices', async () => {
+  const bodies: unknown[] = [];
+  const api = await endpoint(async (request, response) => {
+    const id = request.url === '/api/upload/42/private-url' ? 42 : 43;
+    const primary = id === 42 ? 'avif' : 'webp';
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    bodies.push(body);
+    const variant = body.variant ?? primary;
+    if (id === 42 && variant !== primary) { response.writeHead(409); response.end('{}'); return; }
+    response.end(JSON.stringify({ success: true, data: { asset_id: id, variant,
+      private_url: 'https://cdn.example/private.' + variant, expires_at: '2026-10-13T12:00:00Z', expires_in: 3600 } }));
+  });
+  const { client } = await connected(api);
+  const sign = async (asset_id: number, variant?: 'webp' | 'avif') =>
+    (await client.callTool({ name: 'generate_private_url', arguments: { asset_id, variant } })).structuredContent;
+  expect(await sign(42)).toMatchObject({ variant: 'avif' });
+  expect(await sign(43)).toMatchObject({ variant: 'webp' });
+  expect(await sign(43, 'avif')).toMatchObject({ variant: 'avif' });
+  expect(await sign(43, 'webp')).toMatchObject({ variant: 'webp' });
+  expect(bodies).toEqual([{ expires_in: 3600 }, { expires_in: 3600 },
+    { expires_in: 3600, variant: 'avif' }, { expires_in: 3600, variant: 'webp' }]);
+});

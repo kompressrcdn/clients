@@ -14,7 +14,7 @@ All network methods are synchronous. Instantiate `Kompressr\Client` with an asso
 | `uploadTimeoutMs` | `600000` | Total upload deadline |
 | `maxReadRetries` | `2` | Integer from 0 to 5 |
 
-Origins reject credentials, paths, queries and fragments. HTTPS verifies certificates using cURL's configured CA trust. Configure development endpoints explicitly; there is no environment-name switch. cURL's standard proxy/CA environment configuration applies. Fresh HTTP/1.1 connections avoid implicit stale-connection or HTTP/2 mutation replay; redirects are disabled. This trades connection reuse for predictable write behavior.
+Origins reject credentials, paths, queries and fragments. HTTPS verifies certificates using cURL's configured CA trust. Configure development endpoints explicitly; there is no environment-name switch. cURL's standard proxy/CA environment configuration applies. Reads can reuse connections within the client. Writes use fresh HTTP/1.1 connections for predictable dispatch. Redirects are disabled.
 
 A request options array accepts `timeoutMs` and `cancel` (a nonblocking `callable(): bool`). Durations are positive integer milliseconds, at most 2,147,483,647. Cancellation and deadlines apply to networking and retries, not arbitrary user code or stalled filesystem I/O. The client requires asynchronous DNS in libcurl.
 
@@ -26,7 +26,7 @@ A request options array accepts `timeoutMs` and `cancel` (a nonblocking `callabl
 | `uploadBytes(string $bytes, string $filename, array $options = []): array` | Uploads a PHP binary string; returns acceptance |
 | `getUploadStatus($id, array $options = []): array` | Returns a validated upload asset |
 | `waitUntilReady($id, array $options = []): array` | Returns a processed, deliverable upload asset; `timeoutMs` defaults to 120000 and `pollIntervalMs` to 2000 (maximum 30000) |
-| `generatePrivateUrl($id, array $options = []): array` | `expiresIn` defaults to 3600 seconds (60–604800); `variant` is `webp` or `avif` |
+| `generatePrivateUrl($id, array $options = []): array` | `expiresIn` defaults to 3600 seconds (60–604800); omit `variant` to sign the primary or select `webp` or `avif` |
 | `listUploads(array $options = []): array` | Page of upload assets; requires a UUID `projectId` here or in configuration |
 | `iterateUploads(array $options = []): Generator` | Lazily fetches and yields upload rows, validating page advancement |
 | `listAssets(array $options = []): array` | Page of managed assets, including deletion state |
@@ -54,7 +54,8 @@ UploadAccepted = {
   deletion_status: active|deleting|deleted|legacy_deleted,
   visibility: public|private, original_name: string,
   original_size: int, asset_type: string,
-  cdn_url?: string, cdn_url_avif?: string, private_url?: string,
+  cdn_url?: string, cdn_url_avif?: string, avif_size?: int, private_url?: string,
+  kompressd_size?: int, savings_percent?: int|float, output_format?: string,
   private_url_expires_at?: string, deletion_requested_at?: string,
   data?: object-like array, external_id?: string, options?: array<string,string>,
   quality?: string, warning?: string
@@ -115,6 +116,8 @@ $client->uploadFile('archive.zip', ['passthrough' => true]);
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Set the optional `contentType` upload option to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

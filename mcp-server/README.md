@@ -69,11 +69,11 @@ All file tools return readable text, a JSON text block and `structuredContent`; 
 
 | Tool | Parameters and behavior |
 | --- | --- |
-| `upload_asset` | Exactly one `file_path` / `file_url`; optional `quality` (`480p`, `720p`, `1080p`, `4k`), `visibility` (`public`/`private`), `private_url_expires_in` (60–604800 seconds), `data` (up to five scalar fields; keys 64/string values 512 UTF-8 bytes, encoded multipart JSON 4096 bytes). Returns acceptance and `ready`. |
+| `upload_asset` | Exactly one `file_path` / `file_url`; optional `content_type` (bare media type such as `image/png`), `quality` (`480p`, `720p`, `1080p`, `4k`), `visibility` (`public`/`private`), `private_url_expires_in` (60–604800 seconds), `data` (up to five scalar fields; keys 64/string values 512 UTF-8 bytes, encoded multipart JSON 4096 bytes). Returns acceptance and `ready`. |
 | `get_asset_status` | `asset_id`; processing, visibility, deletion state, byte sizes, savings and readiness. |
 | `wait_for_asset` | `asset_id`, optional `timeout_ms` (1–120000, default 120000); bounded polling. Timeout/error retains the ID. MCP request cancellation stops the wait, not the server job. Private readiness requires a fresh signing call. |
 | `list_assets` | Optional `page` (default 1), `limit` (1–100, default 20), `visibility`, `external_id`, `status` (`pending`, `processing`, `processed`, `failed`, `unprocessable`), `deletion_status` (`active`, `deleting`, `deleted`, `legacy_deleted`), string `data` filters. Lists uploads in the configured project and returns `next_page`. |
-| `generate_private_url` | `asset_id`, optional `expires_in` (60–604800 seconds, default 3600), `variant` (`webp`/`avif`, default `webp`). Application must first authorize access. Expiry does not delete the asset. |
+| `generate_private_url` | `asset_id`, optional `expires_in` (60–604800 seconds, default 3600), optional `variant` (`webp`/`avif`), defaulting to the primary. With MCP 2.1.0, pass `"variant": "avif"` for an AVIF-only image. Application must first authorize access. Expiry does not delete the asset. |
 | `get_asset_deletion_status` | `asset_id`; processing/deletion state and recorded storage credits. Completed removal does not prove all caches are cleared. |
 | `delete_asset` | `asset_id`; permanent deletion, no undo/cancellation. Acceptance starts background cleanup. Requires deletion permission. |
 | `bulk_delete_assets` | `asset_ids` (1–100 explicit numeric IDs); per-item outcomes and counts. HTTP success can contain failed items. No delete-all selection. |
@@ -97,3 +97,5 @@ See [CHANGELOG.md](https://github.com/kompressrcdn/clients/blob/main/mcp-server/
 ## Store original bytes
 
 Pass `passthrough: true` to `upload_asset` with either `file_path` or `file_url`. The SDK verifies the server acknowledgment before reporting success, retaining a known asset ID on an unconfirmed response without replaying the upload. Eligible enabled plans store the file as immediately processed. Local-file and remote-download cancellation and permissions are unchanged. Remote downloads remain subject to the MCP download limit.
+
+A remote upload can return a `cleanup_warning` when its temporary source could not be removed. The tool preserves the upload receipt or the original error and any recoverable asset ID.

@@ -154,6 +154,14 @@ internal static class Validation
         node["id"] = Integer(Field(value, "asset_id"), 1);
         node.Remove("asset_id");
         if (envelope.TryGetProperty("warning", out var warning) && warning.ValueKind == JsonValueKind.String) node["warning"] = warning.GetString();
+        JsonObject? primary = null;
+        foreach (var name in new[] { "kompressd_size", "savings_percent", "output_format" })
+        {
+            if (node.TryGetPropertyValue(name, out var metric))
+                (primary ??= new JsonObject())[name] = metric?.DeepClone();
+        }
+        if (primary is not null) node["primary_rendition"] = primary;
+        else node.Remove("primary_rendition");
         return node.Deserialize<UploadAccepted>(JsonOptions) ?? throw KompressrException.BadResponse();
     }
     private static void ValidateUpload(JsonElement value, bool accepted)
@@ -167,6 +175,14 @@ internal static class Validation
         if (value.TryGetProperty("passthrough", out var passthrough)) Boolean(passthrough);
         if (accepted) String(Field(value, "original_name"));
         Strings(value, "original_name", "deletion_requested_at", "external_id", "created_at", "input_format", "output_format", "private_url_expires_at", "warning");
+        if (value.TryGetProperty("avif_size", out var avifSize)) Integer(avifSize, 1);
+        if (!accepted || value.TryGetProperty("kompressd_size", out _)) Integer(Field(value, "kompressd_size"), 0);
+        if (!accepted || value.TryGetProperty("savings_percent", out _))
+        {
+            var savings = Field(value, "savings_percent");
+            if (savings.ValueKind != JsonValueKind.Number || !savings.TryGetDouble(out var number) || !double.IsFinite(number))
+                throw KompressrException.BadResponse();
+        }
         foreach (var key in new[] { "cdn_url", "cdn_url_avif", "private_url" })
         {
             if (!value.TryGetProperty(key, out var url)) continue;
@@ -182,10 +198,7 @@ internal static class Validation
     internal static UploadAsset Upload(JsonElement value)
     {
         ValidateUpload(value, false);
-        Integer(Field(value, "kompressd_size"), 0);
         Boolean(Field(value, "can_generate_private_url"));
-        var savings = Field(value, "savings_percent");
-        if (savings.ValueKind != JsonValueKind.Number || !savings.TryGetDouble(out var number) || !double.IsFinite(number)) throw KompressrException.BadResponse();
         return Decode<UploadAsset>(value);
     }
     internal static PrivateUrl SignedUrl(JsonElement envelope, long id)

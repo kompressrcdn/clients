@@ -18,6 +18,7 @@ public class RequestOptions
 public sealed class UploadOptions : RequestOptions
 {
     public bool? Passthrough { get; init; }
+    public string? ContentType { get; init; }
     public string? Visibility { get; init; }
     public string? Quality { get; init; }
     public IReadOnlyDictionary<string, object?>? Data { get; init; }
@@ -30,7 +31,7 @@ public sealed class WaitOptions : RequestOptions
 public sealed class PrivateUrlOptions : RequestOptions
 {
     public int ExpiresIn { get; init; } = 3600;
-    public string Variant { get; init; } = "webp";
+    public string? Variant { get; init; }
 }
 public class PageOptions : RequestOptions
 {

@@ -115,8 +115,8 @@ func newTransport(c Config) (*transport, error) {
 	}
 	write := base.Clone()
 	// net/http can replay requests on reused connections and HTTP/2 streams.
-	// Writes use fresh HTTP/1 connections, with no rewind function or idempotency
-	// header, so transport retries cannot repeat an uncertain mutation.
+	// Mutations other than uploads use fresh HTTP/1 connections. Uploads can
+	// negotiate HTTP/2 because their multipart bodies cannot be rewound.
 	write.DisableKeepAlives = true
 	write.ForceAttemptHTTP2 = false
 	write.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
@@ -248,7 +248,7 @@ func perform[T any](parent context.Context, t *transport, r request, parse func(
 		}
 		dispatched = true
 		httpClient := t.write
-		if isRead {
+		if isRead || r.upload {
 			httpClient = t.read
 		}
 		resp, doErr := httpClient.Do(req)

@@ -115,8 +115,12 @@ def versions(root=ROOT):
         require(lock['version'] == result[key] == lock['packages']['']['version'], f'{key}: lockfile version differs')
     mcp = read_json(root / 'mcp-server/package.json')
     lock = read_json(root / 'mcp-server/package-lock.json')
-    require(mcp['dependencies']['@kompressr/sdk'] == result['sdk-js'], 'MCP must depend on the declared exact SDK version')
-    require(lock['packages']['']['dependencies']['@kompressr/sdk'] == result['sdk-js'] == lock['packages']['node_modules/@kompressr/sdk']['version'], 'MCP SDK lock differs')
+    sdk_pin = mcp['dependencies']['@kompressr/sdk']
+    require(isinstance(sdk_pin, str) and STABLE.fullmatch(sdk_pin), 'MCP must depend on an exact SDK version')
+    sdk_lock = lock['packages']['node_modules/@kompressr/sdk']
+    require(lock['packages']['']['dependencies']['@kompressr/sdk'] == sdk_pin == sdk_lock['version'], 'MCP SDK lock differs')
+    require(sdk_lock['resolved'] == f'https://registry.npmjs.org/@kompressr/sdk/-/sdk-{sdk_pin}.tgz',
+            'MCP SDK dependency must resolve to the public npm tarball')
     require(read_json(root / 'mcp-server/server.json')['version'] == result['mcp-server'] == read_json(root / 'smithery/manifest.json')['version'], 'MCP metadata versions differ')
     return result
 
@@ -381,14 +385,13 @@ def sdk_dependency():
 
 def build(key, version, directory):
     extra = {}
-    if key in KEYS[:2]:
+    if key == 'sdk-js':
         run('npm', '--prefix', 'sdk-js', 'ci', '--ignore-scripts')
-        run('node', 'scripts/verify.mjs')
-        if key == 'mcp-server':
-            sdk_dependency()
-            run('node', 'scripts/build-mcp-release.mjs', str(directory))
-        else:
-            run('npm', 'pack', '--pack-destination', str(directory), cwd=ROOT / 'sdk-js')
+        run('npm', '--prefix', 'sdk-js', 'run', 'verify')
+        run('npm', 'pack', '--ignore-scripts', '--pack-destination', str(directory), cwd=ROOT / 'sdk-js')
+    elif key == 'mcp-server':
+        sdk_dependency()
+        run('node', 'scripts/build-mcp-release.mjs', str(directory))
     else:
         run('node', 'scripts/verify-all.mjs', key)
         patterns = {'python': ['sdk-python/dist/*.whl', 'sdk-python/dist/*.tar.gz'],

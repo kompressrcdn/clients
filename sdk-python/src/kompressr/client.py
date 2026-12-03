@@ -57,14 +57,14 @@ class KompressrClient:
         self.upload_base_url = self._async.upload_base_url
         self.platform = PlatformClient(api_key=api_key, api_base_url=api_base_url, upload_base_url=upload_base_url, request_timeout=request_timeout, upload_timeout=upload_timeout, max_read_retries=max_read_retries)
 
-    def upload_file(self, path: str | os.PathLike[str], *, passthrough: bool | None=None, visibility: Visibility | None=None, quality: VideoQuality | None=None, data: CustomerData | None=None, private_url_expires_in: int | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAccepted:
-        return _run(self._async.upload_file(path, passthrough=passthrough, visibility=visibility, quality=quality, data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel))
+    def upload_file(self, path: str | os.PathLike[str], *, passthrough: bool | None=None, content_type: str | None=None, visibility: Visibility | None=None, quality: VideoQuality | None=None, data: CustomerData | None=None, private_url_expires_in: int | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAccepted:
+        return _run(self._async.upload_file(path, passthrough=passthrough, content_type=content_type, visibility=visibility, quality=quality, data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel))
 
-    def upload_bytes(self, content: bytes | bytearray | memoryview, filename: str, *, passthrough: bool | None=None, visibility: Visibility | None=None, quality: VideoQuality | None=None, data: CustomerData | None=None, private_url_expires_in: int | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAccepted:
-        return _run(self._async.upload_bytes(content, filename, passthrough=passthrough, visibility=visibility, quality=quality, data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel))
+    def upload_bytes(self, content: bytes | bytearray | memoryview, filename: str, *, passthrough: bool | None=None, content_type: str | None=None, visibility: Visibility | None=None, quality: VideoQuality | None=None, data: CustomerData | None=None, private_url_expires_in: int | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAccepted:
+        return _run(self._async.upload_bytes(content, filename, passthrough=passthrough, content_type=content_type, visibility=visibility, quality=quality, data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel))
 
-    def upload_stream(self, stream: BinaryIO, filename: str, *, passthrough: bool | None=None, visibility: Visibility | None=None, quality: VideoQuality | None=None, data: CustomerData | None=None, private_url_expires_in: int | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAccepted:
-        return _run(self._async.upload_stream(stream, filename, passthrough=passthrough, visibility=visibility, quality=quality, data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel))
+    def upload_stream(self, stream: BinaryIO, filename: str, *, passthrough: bool | None=None, content_type: str | None=None, visibility: Visibility | None=None, quality: VideoQuality | None=None, data: CustomerData | None=None, private_url_expires_in: int | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAccepted:
+        return _run(self._async.upload_stream(stream, filename, passthrough=passthrough, content_type=content_type, visibility=visibility, quality=quality, data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel))
 
     def get_upload_status(self, asset_id: int, *, timeout: float | None=None, cancel: CancellationToken | None=None) -> UploadAsset:
         return _run(self._async.get_upload_status(asset_id, timeout=timeout, cancel=cancel))
@@ -72,7 +72,7 @@ class KompressrClient:
     def wait_until_ready(self, asset_id: int, *, timeout: float=120, poll_interval: float=2, cancel: CancellationToken | None=None) -> UploadAsset:
         return _run(self._async.wait_until_ready(asset_id, timeout=timeout, poll_interval=poll_interval, cancel=cancel))
 
-    def generate_private_url(self, asset_id: int, *, expires_in: int=3600, variant: Literal['webp', 'avif']='webp', timeout: float | None=None, cancel: CancellationToken | None=None) -> PrivateUrl:
+    def generate_private_url(self, asset_id: int, *, expires_in: int=3600, variant: Literal['webp', 'avif'] | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> PrivateUrl:
         return _run(self._async.generate_private_url(asset_id, expires_in=expires_in, variant=variant, timeout=timeout, cancel=cancel))
 
     def list_uploads(self, *, project_id: str | None=None, page: int=1, limit: int=20, visibility: Visibility | None=None, external_id: str | None=None, data: dict[str, str] | None=None, status: str | int | None=None, deletion_status: DeletionStatus | None=None, timeout: float | None=None, cancel: CancellationToken | None=None) -> Page[UploadAsset]:

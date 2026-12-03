@@ -28,11 +28,28 @@ final class Client
         if ($path === '' || str_contains($path, "\0") || str_contains($path, '://')) V::invalid('Supply a readable regular file path.');
         $real = realpath($path);
         if ($real === false || !is_file($real) || !is_readable($real)) V::invalid('Supply a readable regular file path.');
-        return $this->upload(new \CURLFile($real, 'application/octet-stream', self::filename(basename($real))), $options);
+        $name = self::filename(basename($real));
+        return $this->upload(new \CURLFile($real, self::uploadContentType($name, $options), $name), $options);
     }
     public function uploadBytes(#[\SensitiveParameter] string $bytes, string $filename, #[\SensitiveParameter] array $options = []): array
     {
-        return $this->upload(new \CURLStringFile($bytes, self::filename($filename), 'application/octet-stream'), $options);
+        $name = self::filename($filename);
+        return $this->upload(new \CURLStringFile($bytes, $name, self::uploadContentType($name, $options)), $options);
+    }
+    private static function uploadContentType(string $filename, array $options): string
+    {
+        if (array_key_exists('contentType', $options)) {
+            $type = $options['contentType'];
+            $token = "[-!#$%&'+.^_\\x60|~0-9A-Za-z]+";
+            if (!is_string($type) || preg_match("@\\A{$token}/{$token}\\z@D", $type) !== 1) {
+                V::invalid('contentType must be a bare media type.');
+            }
+            return strtolower($type);
+        }
+        return match (strtolower(pathinfo($filename, PATHINFO_EXTENSION))) {
+            'jpg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp',
+            'gif' => 'image/gif', 'avif' => 'image/avif', default => 'application/octet-stream',
+        };
     }
     private static function filename(string $name): string
     {
@@ -60,7 +77,12 @@ final class Client
         $fields['file'] = $file; // Multipart metadata must precede the file.
         return $this->transport->request($path, 'POST', $fields, $options, static function (#[\SensitiveParameter] $value) use ($options): array {
             $v = V::success($value); $out = V::upload($v->data ?? null, true);
-            if (($options['passthrough'] ?? false) === true && ($out['passthrough'] ?? null) !== true) V::response('Passthrough mode was not confirmed; inspect the saved asset ID before retrying.');
+            if (($options['passthrough'] ?? false) === true) {
+                if (($out['passthrough'] ?? null) !== true || $out['asset_type'] !== 'file' || $out['status'] !== 'processed') V::response('Invalid original upload receipt.');
+            } elseif (($out['passthrough'] ?? false) || $out['asset_type'] === 'file') {
+                V::response('Upload receipt has the wrong mode.');
+            }
+            if (isset($options['visibility']) && $options['visibility'] !== $out['visibility']) V::response('Upload receipt has the wrong visibility.');
             if (is_string($v->warning ?? null)) $out['warning'] = $v->warning;
             return $out;
         }, upload: true, recoverUploadId: true);
@@ -108,8 +130,9 @@ final class Client
     {
         $id = V::id($id); $ttl = V::positive($options['expiresIn'] ?? 3600, 'expiresIn', 604800);
         if ($ttl < 60) V::invalid('Private URL lifetime must be at least 60 seconds.');
-        $variant = V::choice($options['variant'] ?? 'webp', ['webp', 'avif'], 'variant');
-        return $this->transport->request("/api/upload/$id/private-url", 'POST', V::json(['expires_in' => $ttl, 'variant' => $variant]), $options, static function (#[\SensitiveParameter] $value) use ($id): array {
+        $body = ['expires_in' => $ttl];
+        if (isset($options['variant'])) $body['variant'] = V::choice($options['variant'], ['webp', 'avif'], 'variant');
+        return $this->transport->request("/api/upload/$id/private-url", 'POST', V::json($body), $options, static function (#[\SensitiveParameter] $value) use ($id): array {
             $out = V::privateUrl(V::success($value)->data ?? null);
             if ($out['asset_id'] !== $id) V::response('API returned a different asset ID.'); return $out;
         }, assetId: $id);

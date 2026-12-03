@@ -44,11 +44,13 @@ Except the iterator, each method returns `(result, error)`. IDs are `int64` rest
 
 `CustomerData` accepts up to five scalar strings, finite numbers, booleans or nil values. Trimmed keys must be unique and contain 1–64 UTF-8 bytes; string values support 512 bytes. JSON is capped at 4096 bytes for upload metadata and 8192 for platform metadata. Nested structures are rejected.
 
-`UploadAccepted.ID` is normalized from wire `asset_id`. It includes processing/deletion state, visibility, original filename/size, type and optional delivery/metadata fields. `UploadAsset` embeds these and adds `KompressdSize`, `SavingsPercent`, `CanGeneratePrivateURL`, optional formats and creation time. Existing status/list records may omit the original name; the Go string is then empty. Private assets cannot contain public URLs, and inactive assets cannot contain delivery URLs.
+`UploadAccepted.ID` is normalized from wire `asset_id`. Use `UploadFileWithRenditions`, `UploadBytesWithRenditions`, or `UploadReaderWithRenditions` to receive an `UploadReceipt` with optional `KompressdSize`, `SavingsPercent`, `OutputFormat`, and `AVIFSize`. Pass an empty content type to infer it from the filename.
+
+`GetUploadStatusWithRenditions`, `WaitUntilReadyWithRenditions`, `ListUploadsWithRenditions`, and `IterateUploadsWithRenditions` return `UploadStatus` values with optional `AVIFSize`. Both new results embed their existing response type, including its `CDNURLAVIF`. Sizes are bytes.
 
 `WaitOptions` contains `Timeout` (default two minutes) and `PollInterval` (default two seconds, maximum 30 seconds). Ready public assets require a public URL; ready private assets must support signing. Failed, unprocessable or unknown processing returns `PROCESSING_FAILED`; inactive deletion returns `ASSET_DELETED`. A stopped wait returns `WAIT_TIMEOUT`/`WAIT_CANCELLED` and retains the asset ID. It never signs or uploads automatically.
 
-`PrivateURLOptions` embeds `RequestOptions`, with `ExpiresIn` (default 3600; 60–604800 seconds) and `Variant` (`webp` default or `avif`). `PrivateURL` contains `AssetID`, `Variant`, `PrivateURL`, `ExpiresAt`, and `ExpiresIn`. Signing requires a processed private asset and appropriate permission.
+`PrivateURLOptions` embeds `RequestOptions`, with `ExpiresIn` (default 3600; 60–604800 seconds) and `Variant` (empty signs the primary, or select `webp` or `avif`). `PrivateURL` contains `AssetID`, `Variant`, `PrivateURL`, `ExpiresAt`, and `ExpiresIn`. Signing requires a processed private asset and appropriate permission.
 
 ## Listing and deletion
 
@@ -115,7 +117,7 @@ Malformed successful writes and interrupted writes remain uncertain; parsed uplo
 
 Only eligible GET network/429/502/503/504 failures retry. Overall request budgets include retries and body reads. Typed responses use exact, case-sensitive JSON field names at every nesting level. Differently cased aliases cannot override canonical fields; unknown fields are ignored for forward compatibility. Customer metadata and option-map keys retain their original spelling. Responses above 2 MiB are rejected; HTML and raw network errors are not exposed. Credentials and signed URLs are removed from API error messages.
 
-Redirects are never followed. A redirect after a write is conservatively marked uncertain. Writes use fresh HTTP/1 connections and no replay body to prevent implicit transport resubmission. Reads can reuse connections and use HTTP/2. See [transport rationale](CONTRIBUTING.md).
+Redirects are never followed. A redirect after a write is conservatively marked uncertain. Reads and sized uploads can reuse connections and negotiate HTTP/2. Uploads have a single-use multipart body. Other writes use fresh HTTP/1 connections to prevent resubmission. See [transport rationale](CONTRIBUTING.md).
 
 ## Store original bytes
 
@@ -126,6 +128,8 @@ accepted, err := files.UploadFile(ctx, "archive.zip", kompressr.UploadOptions{Pa
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Use `UploadFileWithContentType`, `UploadBytesWithContentType` or `UploadReaderWithContentType` to pass an explicit type as the last argument. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

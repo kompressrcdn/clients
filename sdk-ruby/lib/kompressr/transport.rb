@@ -49,12 +49,13 @@ module Kompressr
 
       def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       def remaining = @deadline - self.class.now
-      def error(kind)
+      def error(kind, diagnostic: nil)
         code, message = {
           'timeout' => ['REQUEST_TIMEOUT', 'Request timed out; inspect a write outcome before retrying.'],
           'cancelled' => ['REQUEST_CANCELLED', 'Request cancelled; accepted server work is not rolled back.'],
           'network' => ['NETWORK_ERROR', 'Unable to reach Kompressr; check the endpoint and connection.']
         }.fetch(kind)
+        message = "#{message} (#{diagnostic})" if diagnostic
         Error.new(message, kind: kind, code: code, status: @status, retry_after_ms: @retry_after_ms,
                   asset_id: @asset_id, may_have_succeeded: @write && @dispatched)
       end
@@ -77,16 +78,19 @@ module Kompressr
       end
 
       def wait(io, direction, phase_deadline = @deadline, also_read: false)
-        check!
-        left = [remaining, phase_deadline - self.class.now].min
-        raise PhaseTimeout if left <= 0
-        delay = [left, 0.01].min
-        if direction == :wait_readable
-          IO.select([io], nil, nil, delay)
-        else
-          IO.select(also_read ? [io] : nil, [io], nil, delay)
+        loop do
+          check!
+          left = [remaining, phase_deadline - self.class.now].min
+          raise PhaseTimeout if left <= 0
+          delay = [left, 0.01].min
+          ready = if direction == :wait_readable
+                    IO.select([io], nil, nil, delay)
+                  else
+                    IO.select(also_read ? [io] : nil, [io], nil, delay)
+                  end
+          check!
+          return if ready
         end
-        check!
       end
     end
 
@@ -140,13 +144,11 @@ module Kompressr
           keep = false
           begin
             phase_deadline = Context.now + context.remaining / (addresses.size - index)
-            loop do
-              context.check!
-              result = socket.connect_nonblock(address.to_sockaddr, exception: false)
-              break if result == 0
+            result = socket.connect_nonblock(address.to_sockaddr, exception: false)
+            if result != 0
               context.wait(socket, result, phase_deadline)
-            rescue Errno::EISCONN
-              break
+              errno = socket.getsockopt(Socket::SOL_SOCKET, Socket::SO_ERROR).int
+              raise SystemCallError.new('connect', errno) unless errno.zero?
             end
             context.check!
             if uri.scheme == 'https'
@@ -168,7 +170,14 @@ module Kompressr
             context.check!
             keep = true
             return socket
-          rescue PhaseTimeout, SystemCallError, IOError
+          rescue SystemCallError => error
+            if index == addresses.size - 1
+              context.check!
+              errno_name = error.class.name.split('::').last
+              diagnostic = "connect/#{errno_name}" if /\AE[A-Z0-9]+\z/.match?(errno_name)
+              raise context.error('network', diagnostic: diagnostic), cause: nil
+            end
+          rescue PhaseTimeout, IOError
             raise if index == addresses.size - 1
           ensure
             socket.close unless keep || socket.closed?
@@ -196,13 +205,13 @@ module Kompressr
 
     class Multipart
       attr_reader :content_type, :length
-      def initialize(source, size, filename, fields)
+      def initialize(source, size, filename, fields, file_type = 'application/octet-stream')
         @source, @size = source, size
         boundary = "kompressr-#{SecureRandom.hex(24)}"
         @content_type = "multipart/form-data; boundary=#{boundary}"
         @prefix = fields.map { |name, value| "--#{boundary}\r\nContent-Disposition: form-data; name=\"#{name}\"\r\n\r\n#{value}\r\n" }.join.b
         escaped = filename.gsub('"', '%22')
-        @prefix << "--#{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"#{escaped}\"\r\nContent-Type: application/octet-stream\r\n\r\n".b
+        @prefix << "--#{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"#{escaped}\"\r\nContent-Type: #{file_type}\r\n\r\n".b
         @suffix = "\r\n--#{boundary}--\r\n".b
         @length = @prefix.bytesize + @size + @suffix.bytesize
       end

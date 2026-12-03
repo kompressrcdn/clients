@@ -3,7 +3,7 @@
 64-bit PHP 8.1+, Composer 2 and `ext-curl` with asynchronous DNS. Synchronous calls work in Laravel, Symfony or plain PHP; they occupy the current request/worker until completion.
 
 ```sh
-composer require kompressr/sdk:^0.2.0
+composer require kompressr/sdk:^0.3.0
 ```
 
 Standalone scripts load Composer's autoloader; framework bootstrapping normally already does so. Finish helper with a persistence callback; the caller already holds the accepted ID:

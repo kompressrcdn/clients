@@ -52,6 +52,66 @@ class ClientTest {
         var shared = Path.of("../contracts/fixtures/file-lifecycle.json");
         if (Files.exists(shared)) try (var in = ClientTest.class.getResourceAsStream("/file-lifecycle.json")) { assertArrayEquals(Files.readAllBytes(shared), in.readAllBytes()); }
     }
+    @Test void existingUploadRecordsKeepTheirDeconstructionArity() {
+        assertEquals(18, Models.UploadAccepted.class.getRecordComponents().length);
+        assertEquals(24, Models.UploadAsset.class.getRecordComponents().length);
+    }
+    @ParameterizedTest @ValueSource(strings = {"image with AVIF", "image without AVIF", "video"})
+    void uploadReceiptsAndStatusKeepAvailableMetrics(String scenario) throws Exception {
+        boolean withAvif = scenario.equals("image with AVIF");
+        String kind = scenario.equals("video") ? "video" : "image";
+        String format = kind.equals("image") ? "image/webp" : "video/mp4";
+        String avifUrl = withAvif ? "https://cdn.example/ready.avif" : null;
+        Long avifSize = withAvif ? 256L : null;
+        var uploads = new AtomicInteger();
+        serve(x -> {
+            drain(x);
+            boolean upload = x.getRequestMethod().equals("POST");
+            var data = (upload ? accepted() : processed()).put("asset_type", kind);
+            if (!upload || uploads.incrementAndGet() > 1) {
+                data.put("status", "processed").put("kompressd_size", 512).put("savings_percent", 50).put("output_format", format);
+                if (withAvif) data.put("cdn_url_avif", avifUrl).put("avif_size", avifSize);
+            }
+            if (x.getRequestURI().getPath().equals("/api/uploads")) {
+                send(x, 200, Map.of("success", true, "data", List.of(data), "page", 1, "limit", 20, "total", 1));
+            } else {
+                send(x, 200, envelope(data));
+            }
+        });
+        try (var files = client()) {
+            var fresh = files.uploadBytesWithRenditions(new byte[]{1}, "upload.bin");
+            assertEquals("processing", fresh.upload().status());
+            assertNull(fresh.kompressdSize());
+            assertNull(fresh.savingsPercent());
+            assertNull(fresh.outputFormat());
+            assertNull(fresh.upload().cdnUrlAvif());
+            assertNull(fresh.avifSize());
+            var status = files.waitUntilReadyWithRenditions(fresh.upload().id());
+            var ready = status.asset();
+            assertEquals(fresh.upload().id(), ready.id());
+            assertEquals("processed", ready.status());
+            assertEquals(kind, ready.assetType());
+            assertEquals(512L, ready.kompressdSize());
+            assertEquals(50.0, ready.savingsPercent());
+            assertEquals(format, ready.outputFormat());
+            assertEquals(avifUrl, ready.cdnUrlAvif());
+            assertEquals(avifSize, status.avifSize());
+            var reused = files.uploadBytesWithRenditions(new byte[]{1}, "upload.bin");
+            assertEquals(fresh.upload().id(), reused.upload().id());
+            assertEquals("processed", reused.upload().status());
+            assertEquals(kind, reused.upload().assetType());
+            assertEquals(512L, reused.kompressdSize());
+            assertEquals(50.0, reused.savingsPercent());
+            assertEquals(format, reused.outputFormat());
+            assertEquals(avifUrl, reused.upload().cdnUrlAvif());
+            assertEquals(avifSize, reused.avifSize());
+            assertEquals(status, files.getUploadStatusWithRenditions(ready.id()));
+            assertEquals(List.of(status), files.listUploadsWithRenditions().data());
+            var pages = files.iterateUploadsWithRenditions().iterator();
+            assertEquals(status, pages.next());
+            assertFalse(pages.hasNext());
+        }
+    }
     @Test void publicFileLifecycleUsesRealMultipartAndCustomOrigins() throws Exception {
         var requests = new ArrayList<String>();
         serve(x -> {
@@ -100,12 +160,56 @@ class ClientTest {
             assertEquals(42L,e.assetId());assertTrue(e.mayHaveSucceeded());assertEquals(status,e.status());assertEquals(1,calls.get());
         }
     }
+    @Test void uploadMediaTypesAndVisibilityRecovery() throws Exception {
+        var parts = new ArrayList<String>();
+        serve(exchange -> {
+            parts.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            send(exchange, 200, envelope(accepted()));
+        });
+        Path photo = Files.createTempFile("fixture", ".png");
+        try (var sdk = client()) {
+            sdk.uploadBytes(new byte[0], "photo.PNG");
+            var error = assertThrows(KompressrException.class, () ->
+                sdk.uploadBytes(new byte[0], "photo.PNG", Options.Upload.privateFile(), "Application/Octet-Stream", null));
+            assertEquals("INVALID_RESPONSE", error.code());
+            assertEquals(42L, error.assetId());
+            assertTrue(error.mayHaveSucceeded());
+            assertEquals(42, sdk.uploadFile(photo, Options.Upload.DEFAULT, "image/webp", null).id());
+            assertEquals("INVALID_ARGUMENT", assertThrows(KompressrException.class, () ->
+                sdk.uploadBytes(new byte[0], "photo.PNG", Options.Upload.DEFAULT, "image/png; profile=example", null)).code());
+            assertEquals(3, parts.size());
+            assertTrue(parts.get(0).contains("Content-Type: image/png"));
+            assertTrue(parts.get(1).contains("Content-Type: application/octet-stream"));
+            assertTrue(parts.get(2).contains("Content-Type: image/webp"));
+        } finally { Files.delete(photo); }
+    }
+    @Test void uploadRecordKeepsTheFiveComponentsUsedByRecordPatterns() {
+        assertEquals(List.of("visibility", "quality", "data", "privateUrlExpiresIn", "passthrough"),
+                Arrays.stream(Options.Upload.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName).toList());
+    }
     @Test void bytesSendSelectedContent() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         serve(x -> { String body = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8); assertTrue(body.contains("payload")); calls.incrementAndGet(); send(x, 200, envelope(accepted())); });
         try (var client = client()) {
             client.uploadBytes("payload".getBytes(), "folder/picture.png");
             assertEquals(1, calls.get());
+        }
+    }
+    @Test void signingPreservesOmissionAndExplicitFormats() throws Exception {
+        var requests = new java.util.concurrent.ConcurrentLinkedQueue<JsonNode>();
+        serve(x -> {
+            var body = Validation.JSON.readTree(x.getRequestBody());
+            requests.add(body);
+            send(x, 200, envelope(Map.of("asset_id", 42, "variant", body.path("variant").asText("avif"),
+                    "private_url", "https://cdn.example/signed", "expires_at", "2030-01-01T00:00:00Z", "expires_in", 3600)));
+        });
+        try (var client = client()) {
+            assertEquals("avif", client.generatePrivateUrl(42).variant());
+            assertFalse(requests.remove().has("variant"));
+            for (String format : List.of("webp", "avif")) {
+                assertEquals(format, client.generatePrivateUrl(42, new Options.Signing(null, format)).variant());
+                assertEquals(format, requests.remove().get("variant").asText());
+            }
         }
     }
     @Test void privateReadinessAndFreshSigning() throws Exception {

@@ -1,5 +1,6 @@
 import { KompressrError, invalid, invalidResponse, safeMessage } from './errors.js';
 import { positive, record } from './validation.js';
+import { requestWrite, WriteConnectionError } from './write-request.js';
 import type { ClientOptions, RequestOptions } from './types.js';
 
 export const ENDPOINTS = {
@@ -22,6 +23,7 @@ export function createDeadline(timeoutMs: number, parent?: AbortSignal) {
   // Retain the timer explicitly: composed timeout signals can be collected on
   // older supported Node versions before an in-flight request has finished.
   const controller = new AbortController();
+  const expires = performance.now() + timeoutMs;
   const timer = setTimeout(() => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), timeoutMs);
   timer.unref();
   const abort = () => controller.abort(parent?.reason);
@@ -29,6 +31,7 @@ export function createDeadline(timeoutMs: number, parent?: AbortSignal) {
   else parent?.addEventListener('abort', abort, { once: true });
   return {
     signal: controller.signal,
+    remaining: () => Math.max(0, expires - performance.now()),
     dispose() { clearTimeout(timer); parent?.removeEventListener('abort', abort); },
   };
 }
@@ -44,13 +47,13 @@ export function delay(ms: number, signal?: AbortSignal): Promise<void> {
 function retryDelay(response: Response, body: unknown): number | undefined {
   const header = response.headers.get('Retry-After');
   if (header !== null) {
-    const seconds = Number(header);
-    const milliseconds = header.trim() && Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : Date.parse(header) - Date.now();
+    if (/^\d+(?:\.\d+)?$/.test(header.trim())) return Math.min(Number.MAX_VALUE, Number(header) * 1000);
+    const milliseconds = Date.parse(header) - Date.now();
     if (Number.isFinite(milliseconds)) return Math.max(0, milliseconds);
   }
   if (body && typeof body === 'object' && !Array.isArray(body)) {
     const seconds = (body as Record<string, unknown>).retry_after;
-    if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) return Math.min(Number.MAX_VALUE, seconds * 1000);
   }
   return undefined;
 }
@@ -89,7 +92,7 @@ export class Transport {
   readonly apiBaseUrl: string;
   readonly uploadBaseUrl: string;
   readonly #key: string;
-  private readonly fetch: NonNullable<ClientOptions['fetch']>;
+  private readonly fetch: ClientOptions['fetch'];
   private readonly requestTimeout: number;
   private readonly uploadTimeout: number;
   private readonly retries: number;
@@ -97,7 +100,7 @@ export class Transport {
     if (typeof options.apiKey !== 'string' || !options.apiKey.trim() || /[\r\n]/.test(options.apiKey)) invalid('Supply a nonempty API key on your trusted backend.');
     this.#key = options.apiKey;
     const endpoints = resolveEndpoints(options); this.apiBaseUrl = endpoints.apiBaseUrl; this.uploadBaseUrl = endpoints.uploadBaseUrl;
-    this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.fetch = options.fetch;
     this.requestTimeout = positive(options.requestTimeoutMs ?? 30_000, 'requestTimeoutMs');
     this.uploadTimeout = positive(options.uploadTimeoutMs ?? 600_000, 'uploadTimeoutMs');
     this.retries = options.maxReadRetries ?? 2;
@@ -117,19 +120,25 @@ export class Transport {
     const { signal } = deadline;
     let dispatched = false;
     let responseStatus: number | undefined;
+    let responseDelay: number | undefined;
     let knownAssetId = validation?.assetId;
     const contextualError = (kind: 'timeout' | 'cancelled' | 'network') => new KompressrError(
       kind === 'timeout' ? 'Request timed out. A write may have succeeded; inspect its outcome before retrying.' : kind === 'cancelled' ? 'Request cancelled.' : 'Unable to reach Kompressr. Check the configured endpoint and connection.',
-      { kind, code: kind === 'timeout' ? 'REQUEST_TIMEOUT' : kind === 'cancelled' ? 'REQUEST_CANCELLED' : 'NETWORK_ERROR', status: responseStatus, assetId: knownAssetId, mayHaveSucceeded: dispatched && !canRetry },
+      { kind, code: kind === 'timeout' ? 'REQUEST_TIMEOUT' : kind === 'cancelled' ? 'REQUEST_CANCELLED' : 'NETWORK_ERROR', status: responseStatus, retryAfterMs: responseDelay, assetId: knownAssetId, mayHaveSucceeded: dispatched && !canRetry },
     );
     try {
       for (let attempt = 0; ; attempt++) {
         responseStatus = undefined;
+        responseDelay = undefined;
         try {
           signal.throwIfAborted();
           dispatched = true;
-          const response = await this.fetch(`${upload ? this.uploadBaseUrl : this.apiBaseUrl}${path}`, { ...init, headers, signal, redirect: 'error' });
+          const url = (upload ? this.uploadBaseUrl : this.apiBaseUrl) + path;
+          const response = this.fetch || canRetry
+            ? await (this.fetch ?? globalThis.fetch)(url, { ...init, headers, signal, redirect: 'error' })
+            : await requestWrite(url, init, headers, signal);
           responseStatus = response.status;
+          responseDelay = retryDelay(response, undefined);
           const ok = response.status >= 200 && response.status < 300;
           let body: unknown;
           try { body = await jsonBody(response, signal); }
@@ -150,11 +159,11 @@ export class Transport {
           const failedEnvelope = body !== null && typeof body === 'object' && (body as Record<string, unknown>).success === false;
           if (!ok || failedEnvelope) {
             const failure = body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-            const wait = retryDelay(response, body);
+            responseDelay = retryDelay(response, body);
             throw new KompressrError(safeMessage(failure.error ?? `Kompressr returned HTTP ${response.status}.`, this.#key), {
               kind: 'api', status: response.status,
               code: typeof failure.code === 'string' ? safeMessage(failure.code, this.#key) : 'API_ERROR',
-              retryAfterMs: wait, assetId: knownAssetId, mayHaveSucceeded: !canRetry && (ok || response.status >= 500 || (validation?.recoverUploadId === true && knownAssetId !== undefined)),
+              retryAfterMs: responseDelay, assetId: knownAssetId, mayHaveSucceeded: !canRetry && (ok || (response.status >= 300 && response.status < 400) || response.status >= 500 || (validation?.recoverUploadId === true && knownAssetId !== undefined)),
             });
           }
           if (validation) {
@@ -164,6 +173,10 @@ export class Transport {
           return body as T;
         } catch (error) {
           if (signal.aborted) throw contextualError(options.signal?.aborted ? 'cancelled' : 'timeout');
+          if (error instanceof WriteConnectionError) {
+            throw new KompressrError('Unable to connect to Kompressr (' + error.diagnostic + ').',
+              { kind: 'network', code: 'NETWORK_ERROR', assetId: knownAssetId, mayHaveSucceeded: false });
+          }
           let failure = error instanceof KompressrError ? error : contextualError('network');
           if (failure.kind === 'invalid_response') failure = new KompressrError(failure.message, {
             ...failure, status: responseStatus, assetId: knownAssetId ?? failure.assetId, mayHaveSucceeded: dispatched && !canRetry,
@@ -171,9 +184,11 @@ export class Transport {
           const transient = failure.kind === 'network' || (failure.kind === 'api' && failure.status !== undefined && [429, 502, 503, 504].includes(failure.status));
           if (!canRetry || !transient || attempt >= this.retries) throw failure;
           const backoff = Math.min(30_000, 250 * 2 ** attempt + Math.random() * 100);
-          // Never shorten Retry-After. The request deadline bounds a long delay.
-          try { await delay(Math.max(backoff, failure.retryAfterMs ?? 0), signal); }
+          const pause = Math.max(backoff, failure.retryAfterMs ?? 0);
+          const remaining = deadline.remaining();
+          try { await delay(Math.ceil(Math.min(pause, remaining)), signal); }
           catch { throw contextualError(options.signal?.aborted ? 'cancelled' : 'timeout'); }
+          if (pause >= remaining || deadline.remaining() <= 0) throw contextualError('timeout');
         }
       }
     } finally { deadline.dispose(); }

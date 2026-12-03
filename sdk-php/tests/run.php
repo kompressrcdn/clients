@@ -81,6 +81,18 @@ try {
             check(!str_contains($requests[0]['body'], 'name="passthrough"'));
         }
     });
+    test('upload media types and visibility recovery', function () use ($fixture): void {
+        $server = fixtureServer(['success' => true, 'data' => $fixture['accepted']]);
+        $sdk = $server->client();
+        $sdk->uploadBytes('sample', 'photo.PNG');
+        failure(fn() => $sdk->uploadBytes('sample', 'photo.PNG',
+            ['visibility'=>'private', 'contentType'=>'Application/Octet-Stream']), 'invalid_response', true, 42);
+        failure(fn() => $sdk->uploadBytes('sample', 'photo.PNG', ['contentType'=>'image/png; profile=example']), 'validation');
+        $requests = $server->requests();
+        check(count($requests) === 2);
+        check(str_contains($requests[0]['body'], 'Content-Type: image/png'));
+        check(str_contains($requests[1]['body'], 'Content-Type: application/octet-stream'));
+    });
     test('SDK exception traces omit credentials and payloads with argument capture enabled', function (): void {
         $original = ini_set('zend.exception_ignore_args', '0');
         try {
@@ -102,6 +114,31 @@ try {
         $root = dirname(__DIR__, 2) . '/contracts/fixtures/file-lifecycle.json';
         if (is_file($root)) check(hash_file('sha256', $root) === hash_file('sha256', __DIR__ . '/fixtures/file-lifecycle.json'));
     });
+    test('upload receipts and status keep available metrics', function () use ($fixture): void {
+        $avif = ['cdn_url_avif' => 'https://cdn.example/ready.avif', 'avif_size' => 256];
+        foreach ([['image', true], ['image', false], ['video', false]] as [$kind, $withAvif]) {
+            $format = $kind === 'image' ? 'image/webp' : 'video/mp4';
+            $metrics = ['kompressd_size' => 512, 'savings_percent' => 50, 'output_format' => $format];
+            $details = $withAvif ? [...$metrics, ...$avif] : $metrics;
+            $initial = [...$fixture['accepted'], 'asset_type' => $kind];
+            $ready = [...$fixture['processed'], 'asset_type' => $kind, ...$details];
+            $reused = [...$initial, 'status' => 'processed', ...$details];
+            $server = new FixtureServer([
+                ['json' => ['success' => true, 'data' => $initial]],
+                ['json' => ['success' => true, 'data' => $ready]],
+                ['json' => ['success' => true, 'data' => $reused]],
+            ]);
+            $files = $server->client();
+            $fresh = $files->uploadBytes('fixture', 'upload.bin');
+            check($fresh['status'] === 'processing');
+            check(array_intersect_key($fresh, [...$metrics, ...$avif]) === []);
+            foreach ([$files->waitUntilReady($fresh['id']), $files->uploadBytes('fixture', 'upload.bin')] as $result) {
+                check($result['id'] === $fresh['id'] && $result['status'] === 'processed' && $result['asset_type'] === $kind);
+                foreach ($details as $field => $value) check($result[$field] === $value, $field);
+                if (!$withAvif) check(array_intersect_key($result, $avif) === []);
+            }
+        }
+    });
     test('separate upload origin, multipart order and accepted ID', function () use ($fixture): void {
         $upload = fixtureServer(['success' => true, 'data' => $fixture['accepted']]);
         $api = fixtureServer(['success' => true, 'data' => $fixture['processed']]);
@@ -113,6 +150,15 @@ try {
         check(str_contains($r['body'], 'filename="output.png"')); check(str_contains($r['body'], 'hello file'));
         check(!isset($r['headers']['transfer-encoding'])); check(count($api->requests()) === 1);
     });
+    test('status reads reuse their client connection', function () use ($fixture): void {
+        $reply = ['json' => ['success' => true, 'data' => $fixture['processed']]];
+        $server = new FixtureServer([[...$reply, 'keepAlive' => true], $reply]);
+        $client = $server->client();
+        check($client->getUploadStatus(42)['id'] === 42);
+        check($client->getUploadStatus(42)['id'] === 42);
+        $requests = $server->requests();
+        check(count($requests) === 2 && $requests[0]['connection'] === $requests[1]['connection']);
+    });
     test('custom endpoint defaults both origins and production uses upload origin', function (): void {
         $c = new Client(['apiKey' => 'fixture-credential']); check($c->apiBaseUrl === 'https://kompressr.com'); check($c->uploadBaseUrl === 'https://uploads.kompressr.com');
         $c = new Client(['apiKey' => 'fixture-credential', 'apiBaseUrl' => 'https://example.test:443/']); check($c->uploadBaseUrl === 'https://example.test');
@@ -123,7 +169,14 @@ try {
         $link = ['asset_id' => 42, 'variant' => 'webp', 'private_url' => 'https://cdn.example/private?signature=fixture', 'expires_at' => '2030-01-01T00:00:00Z', 'expires_in' => 60];
         $server = new FixtureServer([['json' => ['success' => true, 'data' => $private]], ['json' => ['success' => true, 'data' => $link]]]);
         $c = $server->client(); check($c->waitUntilReady(42)['visibility'] === 'private'); check($c->generatePrivateUrl(42, ['expiresIn' => 60]) === $link);
-        check(json_decode($server->requests()[1]['body'], true) === ['expires_in' => 60, 'variant' => 'webp']);
+        check(json_decode($server->requests()[1]['body'], true) === ['expires_in' => 60]);
+        foreach ([null, 'avif', 'webp'] as $variant) {
+            $link['variant'] = $variant ?? 'avif';
+            $server = fixtureServer(['success' => true, 'data' => $link]);
+            $options = $variant === null ? [] : ['variant' => $variant];
+            check($server->client()->generatePrivateUrl(42, $options) === $link);
+            check(json_decode($server->requests()[0]['body'], true) === ['expires_in' => 3600] + $options);
+        }
     });
     test('list filters and lazy page iteration', function () use ($fixture): void {
         $second = $fixture['processed']; $second['id'] = 43;

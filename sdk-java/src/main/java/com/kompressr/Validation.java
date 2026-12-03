@@ -85,28 +85,41 @@ final class Validation {
         n.get(name).fields().forEachRemaining(e -> { shape(e.getValue().isTextual()); result.put(e.getKey(), e.getValue().textValue()); });
         return Collections.unmodifiableMap(result);
     }
-    static UploadAccepted upload(JsonNode n, boolean accepted) {
+    static UploadReceipt upload(JsonNode n, boolean accepted) {
         object(n); long id = positiveResponse(n, accepted ? "asset_id" : "id");
         String status = enumResponse(n, "status", "pending", "processing", "processed", "failed", "unprocessable", "unknown");
         String visibility = enumResponse(n, "visibility", "public", "private"), deletion = deletion(n);
         String cdn = delivery(n, "cdn_url"), avif = delivery(n, "cdn_url_avif"), privateUrl = delivery(n, "private_url");
         shape(!visibility.equals("private") || (cdn == null && avif == null));
         shape(deletion.equals("active") || (cdn == null && avif == null && privateUrl == null));
-        return new UploadAccepted(id, status, deletion, visibility,
+        var savings = n.get("savings_percent");
+        shape(savings == null ? accepted : savings.isNumber() && Double.isFinite(savings.doubleValue()));
+        var upload = new UploadAccepted(id, status, deletion, visibility,
             accepted ? str(n, "original_name") : optional(n, "original_name"), nonnegative(n, "original_size"), str(n, "asset_type"),
             optional(n, "deletion_requested_at"), cdn, avif, privateUrl, optional(n, "private_url_expires_at"), responseMetadata(n, "data"),
-            optional(n, "external_id"), stringMap(n, "options"), optional(n, "quality"), optional(n, "warning"), n.has("passthrough") ? bool(n, "passthrough") : null);
+            optional(n, "external_id"), stringMap(n, "options"), optional(n, "quality"), optional(n, "warning"),
+            n.has("passthrough") ? bool(n, "passthrough") : null);
+        return new UploadReceipt(upload,
+            !accepted || n.has("kompressd_size") ? nonnegative(n, "kompressd_size") : null,
+            savings == null ? null : savings.doubleValue(), optional(n, "output_format"),
+            n.has("avif_size") ? positiveResponse(n, "avif_size") : null);
     }
-    static UploadAccepted accepted(JsonNode root) {
+    static UploadReceipt accepted(JsonNode root) {
         JsonNode n = data(root).deepCopy();
         if (root.path("warning").isTextual()) ((com.fasterxml.jackson.databind.node.ObjectNode)n).put("warning", root.get("warning").textValue());
         return upload(n, true);
     }
     static UploadAsset uploadAsset(JsonNode n) {
-        var u = upload(n, false); var savings = n.get("savings_percent"); shape(savings != null && savings.isNumber() && Double.isFinite(savings.doubleValue()));
-        return new UploadAsset(u.id(), u.status(), u.deletionStatus(), u.visibility(), u.originalName(), u.originalSize(), u.assetType(),
+        return uploadStatus(n).asset();
+    }
+    static UploadStatus uploadStatus(JsonNode n) {
+        var receipt = upload(n, false);
+        var u = receipt.upload();
+        var asset = new UploadAsset(u.id(), u.status(), u.deletionStatus(), u.visibility(), u.originalName(), u.originalSize(), u.assetType(),
             u.deletionRequestedAt(), u.cdnUrl(), u.cdnUrlAvif(), u.privateUrl(), u.privateUrlExpiresAt(), u.data(), u.externalId(), u.options(), u.quality(), u.warning(),
-            nonnegative(n, "kompressd_size"), savings.doubleValue(), bool(n, "can_generate_private_url"), optional(n, "input_format"), optional(n, "output_format"), optional(n, "created_at"), u.passthrough());
+            receipt.kompressdSize(), receipt.savingsPercent(), bool(n, "can_generate_private_url"), optional(n, "input_format"),
+            receipt.outputFormat(), optional(n, "created_at"), u.passthrough());
+        return new UploadStatus(asset, receipt.avifSize());
     }
     static PrivateUrl privateUrl(JsonNode n) {
         object(n); long ttl = num(n, "expires_in"); shape(ttl >= 60 && ttl <= 604800);

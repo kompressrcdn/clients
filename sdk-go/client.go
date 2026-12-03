@@ -10,8 +10,10 @@ import (
 	"iter"
 	"math/rand/v2"
 	"mime/multipart"
+	"net/textproto"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,46 +46,103 @@ func (c *Client) GoString() string      { return c.String() }
 // UploadFile streams a regular file without buffering its contents. A successful
 // result is acceptance, not readiness. Native file errors can precede dispatch.
 func (c *Client) UploadFile(ctx context.Context, path string, o UploadOptions) (UploadAccepted, error) {
+	result, err := c.uploadFile(ctx, path, o, nil)
+	return result.UploadAccepted, err
+}
+
+// UploadFileWithContentType sets a bare media type on the file part.
+func (c *Client) UploadFileWithContentType(ctx context.Context, path string, o UploadOptions, contentType string) (UploadAccepted, error) {
+	result, err := c.uploadFile(ctx, path, o, &contentType)
+	return result.UploadAccepted, err
+}
+
+// UploadFileWithRenditions includes available rendition metrics. An empty contentType uses inference.
+func (c *Client) UploadFileWithRenditions(ctx context.Context, path string, o UploadOptions, contentType string) (UploadReceipt, error) {
+	if contentType == "" {
+		return c.uploadFile(ctx, path, o, nil)
+	}
+	return c.uploadFile(ctx, path, o, &contentType)
+}
+
+func (c *Client) uploadFile(ctx context.Context, path string, o UploadOptions, contentType *string) (UploadReceipt, error) {
 	if strings.TrimSpace(path) == "" {
-		return UploadAccepted{}, invalid("Supply a file path.")
+		return UploadReceipt{}, invalid("Supply a file path.")
 	}
 	// Check before opening: opening a named pipe can block before request
 	// cancellation starts. Recheck the opened handle below as well.
 	before, e := os.Stat(path)
 	if e != nil {
-		return UploadAccepted{}, e
+		return UploadReceipt{}, e
 	}
 	if !before.Mode().IsRegular() {
-		return UploadAccepted{}, invalid("UploadFile requires a regular file.")
+		return UploadReceipt{}, invalid("UploadFile requires a regular file.")
 	}
 	f, e := os.Open(path)
 	if e != nil {
-		return UploadAccepted{}, e
+		return UploadReceipt{}, e
 	}
 	info, e := f.Stat()
 	if e != nil {
 		f.Close()
-		return UploadAccepted{}, e
+		return UploadReceipt{}, e
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return UploadAccepted{}, invalid("UploadFile requires a regular file.")
+		return UploadReceipt{}, invalid("UploadFile requires a regular file.")
 	}
-	return c.UploadReader(ctx, f, info.Size(), filepath.Base(path), o)
+	return c.uploadReader(ctx, f, info.Size(), filepath.Base(path), o, contentType)
 }
 
 // UploadBytes snapshots exactly the supplied slice. Do not concurrently modify
 // the slice while this synchronous method copies it.
 func (c *Client) UploadBytes(ctx context.Context, b []byte, filename string, o UploadOptions) (UploadAccepted, error) {
+	result, err := c.uploadBytes(ctx, b, filename, o, nil)
+	return result.UploadAccepted, err
+}
+
+// UploadBytesWithContentType sets a bare media type on the file part.
+func (c *Client) UploadBytesWithContentType(ctx context.Context, b []byte, filename string, o UploadOptions, contentType string) (UploadAccepted, error) {
+	result, err := c.uploadBytes(ctx, b, filename, o, &contentType)
+	return result.UploadAccepted, err
+}
+
+// UploadBytesWithRenditions includes available rendition metrics. An empty contentType uses inference.
+func (c *Client) UploadBytesWithRenditions(ctx context.Context, b []byte, filename string, o UploadOptions, contentType string) (UploadReceipt, error) {
+	if contentType == "" {
+		return c.uploadBytes(ctx, b, filename, o, nil)
+	}
+	return c.uploadBytes(ctx, b, filename, o, &contentType)
+}
+
+func (c *Client) uploadBytes(ctx context.Context, b []byte, filename string, o UploadOptions, contentType *string) (UploadReceipt, error) {
 	copyBytes := bytes.Clone(b)
-	return c.UploadReader(ctx, io.NopCloser(bytes.NewReader(copyBytes)), int64(len(copyBytes)), filename, o)
+	return c.uploadReader(ctx, io.NopCloser(bytes.NewReader(copyBytes)), int64(len(copyBytes)), filename, o, contentType)
 }
 
 // UploadReader streams exactly size bytes and takes ownership of source, closing
 // it on every return path. Close must unblock Read; use a context-aware reader
 // for remote/custom sources. The source must remain stable during the call.
 func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions) (UploadAccepted, error) {
-	var zero UploadAccepted
+	result, err := c.uploadReader(ctx, source, size, filename, o, nil)
+	return result.UploadAccepted, err
+}
+
+// UploadReaderWithContentType takes ownership of source and sets the file part's bare media type.
+func (c *Client) UploadReaderWithContentType(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions, contentType string) (UploadAccepted, error) {
+	result, err := c.uploadReader(ctx, source, size, filename, o, &contentType)
+	return result.UploadAccepted, err
+}
+
+// UploadReaderWithRenditions includes available rendition metrics. An empty contentType uses inference.
+func (c *Client) UploadReaderWithRenditions(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions, contentType string) (UploadReceipt, error) {
+	if contentType == "" {
+		return c.uploadReader(ctx, source, size, filename, o, nil)
+	}
+	return c.uploadReader(ctx, source, size, filename, o, &contentType)
+}
+
+func (c *Client) uploadReader(ctx context.Context, source io.ReadCloser, size int64, filename string, o UploadOptions, contentType *string) (UploadReceipt, error) {
+	var zero UploadReceipt
 	if source == nil {
 		return zero, invalid("Supply an upload reader.")
 	}
@@ -128,7 +187,15 @@ func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size in
 		}
 		_ = form.WriteField("data", string(b))
 	}
-	if _, e := form.CreateFormFile("file", filepath.Base(filename)); e != nil {
+	media, e := uploadContentType(filepath.Base(filename), contentType)
+	if e != nil {
+		return zero, e
+	}
+	name := strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(filepath.Base(filename))
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", "form-data; name=\"file\"; filename=\""+name+"\"")
+	header.Set("Content-Type", media)
+	if _, e := form.CreatePart(header); e != nil {
 		return zero, invalid("Cannot create multipart file header.")
 	}
 	prefix := bytes.Clone(buffer.Bytes())
@@ -142,7 +209,7 @@ func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size in
 	if o.Passthrough != nil {
 		r.path += "?passthrough=" + strconv.FormatBool(*o.Passthrough)
 	}
-	return perform(ctx, c.t, r, func(raw json.RawMessage) (UploadAccepted, error) {
+	return perform(ctx, c.t, r, func(raw json.RawMessage) (UploadReceipt, error) {
 		m, e := success(raw)
 		if e != nil {
 			return zero, e
@@ -151,7 +218,15 @@ func (c *Client) UploadReader(ctx context.Context, source io.ReadCloser, size in
 		if e != nil {
 			return zero, e
 		}
-		if o.Passthrough != nil && *o.Passthrough && (result.Passthrough == nil || !*result.Passthrough) {
+		original := result.Passthrough != nil && *result.Passthrough
+		if o.Passthrough != nil && *o.Passthrough {
+			if !original || result.AssetType != "file" || result.Status != "processed" {
+				return zero, badResponse()
+			}
+		} else if original || result.AssetType == "file" {
+			return zero, badResponse()
+		}
+		if o.Visibility != "" && result.Visibility != o.Visibility {
 			return zero, badResponse()
 		}
 		if v, ok := m["warning"]; ok {
@@ -171,6 +246,33 @@ type onceCloser struct {
 }
 
 func (c *onceCloser) Close() error { c.once.Do(func() { c.err = c.ReadCloser.Close() }); return c.err }
+
+const uploadMediaToken = "[-!#$%&'+.^_\x60|~0-9A-Za-z]+"
+
+var uploadMediaType = regexp.MustCompile("^" + uploadMediaToken + "/" + uploadMediaToken + "$")
+
+func uploadContentType(filename string, override *string) (string, error) {
+	if override != nil {
+		if !uploadMediaType.MatchString(*override) {
+			return "", invalid("Supply a bare media type for the file part.")
+		}
+		return strings.ToLower(*override), nil
+	}
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg", nil
+	case ".png":
+		return "image/png", nil
+	case ".webp":
+		return "image/webp", nil
+	case ".gif":
+		return "image/gif", nil
+	case ".avif":
+		return "image/avif", nil
+	default:
+		return "application/octet-stream", nil
+	}
+}
 
 type multipartBody struct {
 	io.Reader
@@ -199,15 +301,21 @@ func (r *exactReader) Read(p []byte) (int, error) {
 	return n, e
 }
 func (c *Client) GetUploadStatus(ctx context.Context, id int64, o RequestOptions) (UploadAsset, error) {
+	result, err := c.GetUploadStatusWithRenditions(ctx, id, o)
+	return result.UploadAsset, err
+}
+
+// GetUploadStatusWithRenditions returns status with the available AVIF size.
+func (c *Client) GetUploadStatusWithRenditions(ctx context.Context, id int64, o RequestOptions) (UploadStatus, error) {
 	if e := checkID(id); e != nil {
-		return UploadAsset{}, e
+		return UploadStatus{}, e
 	}
-	return perform(ctx, c.t, request{method: "GET", path: fmt.Sprintf("/api/upload/%d/status", id), options: o}, func(raw json.RawMessage) (UploadAsset, error) {
+	return perform(ctx, c.t, request{method: "GET", path: fmt.Sprintf("/api/upload/%d/status", id), options: o}, func(raw json.RawMessage) (UploadStatus, error) {
 		d, e := dataEnvelope(raw)
 		if e != nil {
-			return UploadAsset{}, e
+			return UploadStatus{}, e
 		}
-		v, e := parseUploadAsset(d)
+		v, e := parseUploadStatus(d)
 		if e == nil && v.ID != id {
 			e = badResponse()
 		}
@@ -217,7 +325,13 @@ func (c *Client) GetUploadStatus(ctx context.Context, id int64, o RequestOptions
 
 // WaitUntilReady polls only status. Cancellation never reuploads or rolls back.
 func (c *Client) WaitUntilReady(parent context.Context, id int64, o WaitOptions) (UploadAsset, error) {
-	var zero UploadAsset
+	result, err := c.WaitUntilReadyWithRenditions(parent, id, o)
+	return result.UploadAsset, err
+}
+
+// WaitUntilReadyWithRenditions polls until ready and includes the available AVIF size.
+func (c *Client) WaitUntilReadyWithRenditions(parent context.Context, id int64, o WaitOptions) (UploadStatus, error) {
+	var zero UploadStatus
 	if e := checkID(id); e != nil {
 		return zero, e
 	}
@@ -247,7 +361,7 @@ func (c *Client) WaitUntilReady(parent context.Context, id int64, o WaitOptions)
 		if ctx.Err() != nil {
 			return zero, stopped()
 		}
-		asset, e := c.GetUploadStatus(ctx, id, RequestOptions{})
+		asset, e := c.GetUploadStatusWithRenditions(ctx, id, RequestOptions{})
 		if ctx.Err() != nil {
 			return zero, stopped()
 		}
@@ -291,13 +405,14 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 		ttl = 3600
 	}
 	variant := o.Variant
-	if variant == "" {
-		variant = "webp"
-	}
-	if ttl < 60 || ttl > 604800 || (variant != "webp" && variant != "avif") {
+	if ttl < 60 || ttl > 604800 || (variant != "" && variant != "webp" && variant != "avif") {
 		return zero, invalid("Use a supported variant and lifetime from 60 to 604800 seconds.")
 	}
-	r, e := jsonRequest("POST", fmt.Sprintf("/api/upload/%d/private-url", id), map[string]any{"expires_in": ttl, "variant": variant}, o.RequestOptions)
+	body := map[string]any{"expires_in": ttl}
+	if variant != "" {
+		body["variant"] = variant
+	}
+	r, e := jsonRequest("POST", fmt.Sprintf("/api/upload/%d/private-url", id), body, o.RequestOptions)
 	if e != nil {
 		return zero, e
 	}
@@ -315,7 +430,16 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 	})
 }
 func (c *Client) ListUploads(ctx context.Context, o UploadFilters) (Page[UploadAsset], error) {
-	var zero Page[UploadAsset]
+	return listUploads(ctx, c, o, parseUploadAsset)
+}
+
+// ListUploadsWithRenditions lists uploads with their available AVIF sizes.
+func (c *Client) ListUploadsWithRenditions(ctx context.Context, o UploadFilters) (Page[UploadStatus], error) {
+	return listUploads(ctx, c, o, parseUploadStatus)
+}
+
+func listUploads[T any](ctx context.Context, c *Client, o UploadFilters, parse func(json.RawMessage) (T, error)) (Page[T], error) {
+	var zero Page[T]
 	params, e := pagination(o.PageOptions)
 	if e != nil {
 		return zero, e
@@ -375,31 +499,41 @@ func (c *Client) ListUploads(ctx context.Context, o UploadFilters) (Page[UploadA
 			params.Set("data."+k, v.(string))
 		}
 	}
-	return perform(ctx, c.t, request{method: "GET", path: "/api/uploads?" + params.Encode(), options: o.RequestOptions}, func(raw json.RawMessage) (Page[UploadAsset], error) {
+	return perform(ctx, c.t, request{method: "GET", path: "/api/uploads?" + params.Encode(), options: o.RequestOptions}, func(raw json.RawMessage) (Page[T], error) {
 		if _, e := success(raw); e != nil {
 			return zero, e
 		}
-		return parsePage(raw, "data", parseUploadAsset)
+		return parsePage(raw, "data", parse)
 	})
 }
 
 // IterateUploads lazily retrieves one bounded page at a time. Breaking the range
 // stops requests. Concurrent server changes can affect offset pagination.
 func (c *Client) IterateUploads(ctx context.Context, o UploadFilters) iter.Seq2[UploadAsset, error] {
-	return func(yield func(UploadAsset, error) bool) {
+	return iterateUploads(ctx, o, c.ListUploads)
+}
+
+// IterateUploadsWithRenditions lazily lists uploads with their available AVIF sizes.
+func (c *Client) IterateUploadsWithRenditions(ctx context.Context, o UploadFilters) iter.Seq2[UploadStatus, error] {
+	return iterateUploads(ctx, o, c.ListUploadsWithRenditions)
+}
+
+func iterateUploads[T any](ctx context.Context, o UploadFilters, list func(context.Context, UploadFilters) (Page[T], error)) iter.Seq2[T, error] {
+	var zero T
+	return func(yield func(T, error) bool) {
 		page := o.Page
 		if page == 0 {
 			page = 1
 		}
 		for {
 			o.Page = page
-			result, e := c.ListUploads(ctx, o)
+			result, e := list(ctx, o)
 			if e != nil {
-				yield(UploadAsset{}, e)
+				yield(zero, e)
 				return
 			}
 			if result.Page != page || len(result.Data) > result.Limit {
-				yield(UploadAsset{}, badResponse())
+				yield(zero, badResponse())
 				return
 			}
 			for _, row := range result.Data {

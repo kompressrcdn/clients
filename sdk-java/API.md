@@ -26,11 +26,15 @@ Default management timeout: 30 seconds. Upload timeout: 10 minutes. GET retries:
 
 Asset IDs are positive `long` values up to 9007199254740991, matching the shared contract. Project/user/key record IDs supplied to methods are UUID strings. Upload listing needs `projectId`; uploads and lifecycle operations do not.
 
+Use `uploadFileWithRenditions` or `uploadBytesWithRenditions` to receive an `UploadReceipt`. It contains the existing `UploadAccepted` record via `upload()` plus optional `kompressdSize()`, `savingsPercent()`, `outputFormat()`, and `avifSize()`. The overload with options accepts `null` to infer the content type.
+
+`getUploadStatusWithRenditions`, `waitUntilReadyWithRenditions`, `listUploadsWithRenditions`, and `iterateUploadsWithRenditions` return `UploadStatus` values with the existing `UploadAsset` record via `asset()` and optional `avifSize()`. The existing records expose `cdnUrlAvif()`. Sizes are bytes.
+
 `Options.Upload(visibility, quality, data, privateUrlExpiresIn)` accepts `public`/`private`, video quality `480p`/`720p`/`1080p`/`4k`, a map of up to five scalar data fields and optional initial private-link lifetime 60–604800 seconds. Metadata keys are trimmed, unique and 1–64 UTF-8 bytes; string values are limited to 512 bytes. Values may also be finite numbers, booleans or null. Encoded upload data is capped at 4096 bytes; platform metadata at 8192. Multipart options always precede the file.
 
 `Options.Wait(timeout, pollInterval, cancellation)` defaults to two minutes and a two-second poll interval (maximum 30 seconds). It requires active deletion state. Processed public files need a CDN URL; processed private files need `canGeneratePrivateUrl=true`. Failed/unprocessable/unknown states produce `PROCESSING_FAILED`; deleting/deleted states produce `ASSET_DELETED`. Readiness does not automatically mint a private link.
 
-`Options.Signing(expiresIn, variant)` defaults to 3600 seconds and `webp`; TTL is 60–604800 and variant is `webp` or `avif`. Availability, ownership and processing are enforced by the service.
+`Options.Signing(expiresIn, variant)` defaults to 3600 seconds and signs the primary; TTL is 60–604800 and variant is `webp` or `avif`. Availability, ownership and processing are enforced by the service.
 
 `Options.UploadFilters(projectId, page, limit, visibility, status, externalId, data, deletionStatus)` supports status names `pending`, `processing`, `processed`, `failed`, `unprocessable`, or string numbers `1`–`6`; data filter values must be strings. `Options.AssetFilters(page, limit, deletionStatus)` supports lifecycle listing. Pagination defaults to page 1, limit 20, with maximum limit 100. Deletion states are `active`, `deleting`, `deleted`, `legacy_deleted`; omitted selects the server's active default. `externalId` supports up to 512 UTF-8 bytes. The iterator fetches each page on demand with its own finite request budget and stops if iteration stops. Offset pagination is not an immutable snapshot under concurrent changes.
 
@@ -77,6 +81,8 @@ files.uploadFile(Path.of("archive.zip"), Options.Upload.DEFAULT.withPassthrough(
 
 When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
 
-The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
+The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
-If the server omits or denies the acknowledgment, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
+
+Use `uploadFile(path, options, contentType, request)` or `uploadBytes(bytes, filename, options, contentType, request)` to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.

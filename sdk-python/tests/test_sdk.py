@@ -61,6 +61,29 @@ def retry_context_response(handler, phase, headers_sent, release):
 
 
 class SDKTests(unittest.TestCase):
+    def test_keeps_available_upload_metrics(self):
+        avif = {'cdn_url_avif': 'https://cdn.example/ready.avif', 'avif_size': 256}
+        for kind, with_avif in (('image', True), ('image', False), ('video', False)):
+            format = 'image/webp' if kind == 'image' else 'video/mp4'
+            metrics = dict(kompressd_size=512, savings_percent=50, output_format=format)
+            details = dict(metrics, **avif) if with_avif else metrics
+            initial = dict(FIXTURE['accepted'], asset_type=kind)
+            ready = dict(FIXTURE['processed'], asset_type=kind, **details)
+            reused = dict(initial, status='processed', **details)
+            responses = [initial, ready, reused]
+            with self.subTest(kind=kind, with_avif=with_avif), Server(lambda r, n: envelope(responses[n - 1])) as server:
+                client = make(server)
+                fresh = client.upload_bytes(b'fixture', 'upload.bin')
+                self.assertEqual(fresh['status'], 'processing')
+                self.assertFalse(fresh.keys() & (metrics.keys() | avif.keys()))
+                for result in (client.wait_until_ready(fresh['id']), client.upload_bytes(b'fixture', 'upload.bin')):
+                    self.assertEqual(result['id'], fresh['id'])
+                    self.assertEqual(result['status'], 'processed')
+                    self.assertEqual(result['asset_type'], kind)
+                    self.assertEqual({key: result[key] for key in details}, details)
+                    if not with_avif:
+                        self.assertFalse(result.keys() & avif.keys())
+
     def test_partial_upload_error_recovery(self):
         for status in (403, 409, 500):
             for asset_id in (42, 0, -1, 1.5, '42', None, 2**53):
@@ -91,6 +114,22 @@ class SDKTests(unittest.TestCase):
                 self.assertEqual(len(server.requests), 1)
                 self.assertEqual(server.requests[0]['path'], '/api/upload?passthrough=true')
                 self.assertNotIn(b'name="passthrough"', server.requests[0]['body'])
+
+    def test_upload_media_types_and_visibility_recovery(self):
+        with Server(lambda r, n: envelope(FIXTURE['accepted'])) as server:
+            sdk = make(server)
+            sdk.upload_bytes(b'sample', 'photo.PNG')
+            with self.assertRaises(KompressrError) as mismatch:
+                sdk.upload_bytes(b'sample', 'photo.png', visibility='private', content_type='Application/Octet-Stream')
+            self.assertEqual(mismatch.exception.code, 'INVALID_RESPONSE')
+            self.assertEqual(mismatch.exception.asset_id, 42)
+            self.assertTrue(mismatch.exception.may_have_succeeded)
+            with self.assertRaises(KompressrError) as invalid:
+                sdk.upload_bytes(b'sample', 'photo.png', content_type='image/png; profile=example')
+            self.assertEqual(invalid.exception.code, 'INVALID_ARGUMENT')
+            self.assertEqual(len(server.requests), 2)
+            self.assertIn(b'Content-Type: image/png', server.requests[0]['body'])
+            self.assertIn(b'Content-Type: application/octet-stream', server.requests[1]['body'])
 
     def test_endpoints_and_validation(self):
         self.assertEqual(resolve_endpoints(), {'api_base_url': 'https://kompressr.com', 'upload_base_url': 'https://uploads.kompressr.com'})
@@ -176,7 +215,7 @@ class SDKTests(unittest.TestCase):
         accepted.update(visibility='private')
         private = {k: v for k, v in processed(visibility='private', can_generate_private_url=True).items() if k != 'cdn_url'}
         signed = {'asset_id': 42, 'variant': 'avif', 'private_url': 'https://cdn.example/private?signature=fixture', 'expires_at': '2030-01-01T00:00:00Z', 'expires_in': 120}
-        responses = [envelope(accepted), envelope(private), envelope(signed)]
+        responses = [envelope(accepted), envelope(private), envelope(signed), envelope(signed), envelope(dict(signed, variant='webp'))]
         with Server(lambda r, n: responses[n - 1]) as server:
             client = make(server)
             receipt = client.upload_bytes(b'fixture', 'fixture.png', visibility='private')
@@ -185,6 +224,10 @@ class SDKTests(unittest.TestCase):
             self.assertEqual(len(server.requests), 2)
             self.assertEqual(client.generate_private_url(42, expires_in=120, variant='avif'), signed)
             self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120, 'variant': 'avif'})
+            self.assertEqual(client.generate_private_url(42, expires_in=120), signed)
+            self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120})
+            self.assertEqual(client.generate_private_url(42, expires_in=120, variant='webp')['variant'], 'webp')
+            self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120, 'variant': 'webp'})
 
     def test_pagination_filters_lazy_progression(self):
         def respond(request, count):

@@ -12,7 +12,9 @@ export function getAssetStatusTool(server: McpServer, client: KompressrClient, i
     try {
       const response = await client.getStatus(asset_id);
       if (!response.success || !response.data) throw new KompressrError(response.error ?? 'Status check failed.', { kind: 'api', code: 'API_ERROR' });
-      const asset = response.data, ready = asset.status === 'processed' && asset.deletion_status === 'active';
+      const asset = response.data;
+      const delivery = asset.visibility === 'public' ? Boolean(asset.cdn_url) : asset.can_generate_private_url;
+      const ready = asset.status === 'processed' && asset.deletion_status === 'active' && delivery;
       const lines = [`Asset ID: ${asset.id}`, `Status: ${asset.status}`, `Deletion status: ${asset.deletion_status}`, `Visibility: ${asset.visibility}`];
       if (ready && asset.visibility === 'public') lines.push(`CDN URL: ${asset.cdn_url}`);
       else if (ready) lines.push('Generate a fresh private link after verifying access.');

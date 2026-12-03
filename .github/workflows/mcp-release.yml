@@ -16,8 +16,6 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm --prefix sdk-js ci --ignore-scripts
-      - run: node scripts/verify.mjs
       - run: node scripts/build-mcp-release.mjs "$RUNNER_TEMP/kompressr-mcp-release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

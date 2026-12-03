@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.0"
 const ProductionAPIURL = "https://kompressr.com"
 const ProductionUploadURL = "https://uploads.kompressr.com"
 const MaxAssetID int64 = 9007199254740991
@@ -144,6 +144,22 @@ type UploadAsset struct {
 	OutputFormat          string  `json:"output_format,omitempty"`
 	CreatedAt             string  `json:"created_at,omitempty"`
 }
+
+// UploadReceipt includes the optional rendition metrics on a reused upload.
+type UploadReceipt struct {
+	UploadAccepted
+	KompressdSize  *int64   `json:"kompressd_size,omitempty"`
+	SavingsPercent *float64 `json:"savings_percent,omitempty"`
+	OutputFormat   string   `json:"output_format,omitempty"`
+	AVIFSize       *int64   `json:"avif_size,omitempty"`
+}
+
+// UploadStatus includes the size of the optional public AVIF rendition.
+type UploadStatus struct {
+	UploadAsset
+	AVIFSize *int64 `json:"avif_size,omitempty"`
+}
+
 type PrivateURL struct {
 	AssetID    int64  `json:"asset_id"`
 	Variant    string `json:"variant"`

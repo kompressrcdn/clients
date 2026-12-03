@@ -5,6 +5,32 @@ require_relative 'support'
 class ClientTest < Minitest::Test
   include Fixtures
 
+  def test_keeps_available_upload_metrics
+    avif = { 'cdn_url_avif' => 'https://cdn.example/ready.avif', 'avif_size' => 256 }
+    [['image', true], ['image', false], ['video', false]].each do |kind, with_avif|
+      format = kind == 'image' ? 'image/webp' : 'video/mp4'
+      metrics = { 'kompressd_size' => 512, 'savings_percent' => 50, 'output_format' => format }
+      details = with_avif ? metrics.merge(avif) : metrics
+      initial = accepted(status: 'processing', asset_type: kind, original_size: 1024)
+      ready = envelope(asset(asset_type: kind, original_size: 1024).merge(details))
+      reused = accepted(asset_type: kind, original_size: 1024)
+      reused['data'].merge!(details)
+      responses = [initial, ready, reused]
+      s = server { [200, {}, responses.shift] }
+      c = client(s)
+      fresh = c.upload_bytes('fixture', 'upload.bin')
+      assert_equal 'processing', fresh['status']
+      assert_empty fresh.keys & (metrics.keys + avif.keys)
+      [c.wait_until_ready(fresh['id']), c.upload_bytes('fixture', 'upload.bin')].each do |result|
+        assert_equal fresh['id'], result['id']
+        assert_equal 'processed', result['status']
+        assert_equal kind, result['asset_type']
+        assert_equal details, result.slice(*details.keys)
+        assert_empty result.keys & avif.keys unless with_avif
+      end
+    end
+  end
+
   def test_partial_upload_error_recovery
     [403,409,500].each do |status|
       [42,0,-1,1.5,'42',nil,9007199254740992].each do |id|
@@ -21,6 +47,7 @@ class ClientTest < Minitest::Test
     [true, false, nil, 'true'].each do |ack|
       response = accepted
       response['data']['status'] = 'processed'
+      response['data']['asset_type'] = 'file'
       response['data']['passthrough'] = ack unless ack.nil?
       s = server do |request|
         assert_equal '/api/upload?passthrough=true', request[:target]
@@ -36,6 +63,21 @@ class ClientTest < Minitest::Test
       end
       assert_equal 1, s.requests.size
     end
+  end
+
+  def test_upload_media_types_and_visibility_recovery
+    s = server { [200, {}, accepted] }
+    c = client(s)
+    c.upload_bytes('sample', 'photo.PNG')
+    error = failure('invalid_response') do
+      c.upload_bytes('sample', 'photo.png', visibility: 'private', content_type: 'Application/Octet-Stream')
+    end
+    assert_equal 41, error.asset_id
+    assert error.may_have_succeeded
+    failure('validation') { c.upload_bytes('sample', 'photo.png', content_type: 'image/png; profile=example') }
+    assert_equal 2, s.requests.size
+    assert_includes s.requests[0][:body], "Content-Type: image/png"
+    assert_includes s.requests[1][:body], "Content-Type: application/octet-stream"
   end
 
   def test_endpoint_defaults_and_validation
@@ -136,8 +178,8 @@ class ClientTest < Minitest::Test
     private_asset = asset(visibility: 'private', can_generate_private_url: true).reject { |k, _| k == 'cdn_url' }
     s = server do |request|
       if request[:target].end_with?('/private-url')
-        assert_equal({ 'expires_in' => 60, 'variant' => 'avif' }, JSON.parse(request[:body]))
-        [200, {}, envelope({ 'asset_id' => 41, 'variant' => 'avif', 'private_url' => 'https://cdn.example/private?token=example', 'expires_at' => '2030-01-01T00:01:00Z', 'expires_in' => 60 })]
+        variant = JSON.parse(request[:body]).fetch('variant', 'avif')
+        [200, {}, envelope({ 'asset_id' => 41, 'variant' => variant, 'private_url' => 'https://cdn.example/private?token=example', 'expires_at' => '2030-01-01T00:01:00Z', 'expires_in' => 60 })]
       else
         [200, {}, envelope(private_asset)]
       end
@@ -145,7 +187,11 @@ class ClientTest < Minitest::Test
     c = client(s)
     assert_equal 'private', c.wait_until_ready(41)['visibility']
     assert_equal 1, s.requests.size
-    assert_equal 'avif', c.generate_private_url(41, expires_in: 60, variant: 'avif')['variant']
+    [nil, 'avif', 'webp'].each do |variant|
+      options = variant.nil? ? {} : { variant: variant }
+      assert_equal variant || 'avif', c.generate_private_url(41, expires_in: 60, **options)['variant']
+      assert_equal({ 'expires_in' => 60 }.merge(options.transform_keys(&:to_s)), JSON.parse(s.requests.last[:body]))
+    end
   end
 
   def test_wait_terminal_states_and_deletion

@@ -8,7 +8,8 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const sdk = resolve(process.argv[2] ?? fileURLToPath(new URL('../../sdk-js', import.meta.url)));
+const fromRegistry = process.argv[2] === '--registry';
+const sdk = fromRegistry ? null : resolve(process.argv[2] ?? fileURLToPath(new URL('../../sdk-js', import.meta.url)));
 const directory = mkdtempSync(join(tmpdir(), 'kompressr-mcp-consumer-'));
 const servers = [];
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -26,24 +27,54 @@ try {
     execFileSync('npm', ['run', 'build'], { cwd, stdio: 'inherit' });
     return JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', directory], { cwd, encoding: 'utf8' }))[0];
   };
-  const sdkPack=pack(sdk),mcpPack=pack(root); assert.equal(sdkPack.version,manifest.dependencies['@kompressr/sdk']);
+  const sdkPack = sdk ? pack(sdk) : null;
+  const mcpPack = pack(root);
   const repositoryRoot=fileURLToPath(new URL('../../', import.meta.url));
-  checkPackedFiles(sdkPack.files,sdk,repositoryRoot);
+  if (sdkPack) {
+    assert.equal(sdkPack.name, '@kompressr/sdk');
+    checkPackedFiles(sdkPack.files,sdk,repositoryRoot);
+  }
   checkPackedFiles(mcpPack.files,root,repositoryRoot);
-  const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8'));
-  assert.equal(sdkPack.integrity,lock.packages['node_modules/@kompressr/sdk'].integrity,'Refresh the SDK artifact checksum with node scripts/update-sdk-integrity.mjs from the clients root.');
-  for (const artifact of [sdkPack,mcpPack]) {
+  for (const artifact of sdkPack ? [sdkPack,mcpPack] : [mcpPack]) {
     assert(artifact.files.some(x=>x.path==='LICENSE'));
     assert(!artifact.files.some(x=>/(?:^|\/)(?:__tests__|tests|node_modules|src)\//.test(x.path)));
   }
-  writeFileSync(join(directory,'package.json'),JSON.stringify({private:true,type:'module'}));
-  execFileSync('npm',['install',join(directory,sdkPack.filename),join(directory,mcpPack.filename),'--ignore-scripts','--no-audit','--no-fund'],{cwd:directory,stdio:'pipe'});
+  const consumerManifest = { private: true, type: 'module', dependencies: { [mcpPack.name]: `file:./${mcpPack.filename}` } };
+  if (sdkPack) {
+    consumerManifest.dependencies[sdkPack.name] = `file:./${sdkPack.filename}`;
+    consumerManifest.overrides = { [sdkPack.name]: `$${sdkPack.name}` };
+  }
+  writeFileSync(join(directory,'package.json'),JSON.stringify(consumerManifest));
+  execFileSync('npm',['install','--ignore-scripts','--no-audit','--no-fund'],{cwd:directory,stdio:'pipe'});
+  const expectedSDK = sdkPack ?? JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')).packages['node_modules/@kompressr/sdk'];
+  const installed = JSON.parse(readFileSync(join(directory, 'package-lock.json'), 'utf8')).packages;
+  const installedSDK = installed['node_modules/@kompressr/sdk'];
+  assert(!Object.hasOwn(installed, `node_modules/${mcpPack.name}/node_modules/@kompressr/sdk`),
+    'The packed MCP server must use the verified SDK, without a nested SDK install.');
+  assert.equal(installedSDK.integrity, expectedSDK.integrity);
+  assert.equal(installedSDK.version, expectedSDK.version);
+  assert.equal(installedSDK.version, sdkPack?.version ?? manifest.dependencies['@kompressr/sdk']);
+  if (fromRegistry) assert.equal(installedSDK.resolved, expectedSDK.resolved);
+  const recipeContent = readFileSync(new URL('../../skills/kompressr/references/mcp.md', import.meta.url), 'utf8');
+  const sample = recipeContent.split('## Upload without optimization', 2)[1];
+  const originalArgs = JSON.parse(sample.match(new RegExp('\x60\x60\x60json\\n([^\\n]+)'))[1]);
   let uploads=0,polls=0,deletion=0;
   const uploadOrigin=await endpoint(async(request,response)=>{
-    assert.equal(request.url,'/api/upload');assert.equal(request.headers.authorization,'Bearer fixture-artifact');
+    assert.equal(request.headers.authorization,'Bearer fixture-artifact');
+    const original = request.url === '/api/upload?passthrough=true';
+    if (!original) assert.equal(request.url,'/api/upload');
     const chunks=[];for await(const chunk of request)chunks.push(chunk);
     const form=await new Request('http://fixture',{method:'POST',headers:{'Content-Type':request.headers['content-type']},body:Buffer.concat(chunks)}).formData();
-    assert.deepEqual([...form.keys()],['visibility','kmp-quality','file']);uploads++;
+    assert.deepEqual([...form.keys()], original ? ['visibility','file'] : ['visibility','kmp-quality','file']);
+    uploads++;
+    if (original) {
+      assert.equal(form.get('visibility'), 'private');
+      assert.equal(await form.get('file').text(), 'abc');
+      response.end(JSON.stringify({success:true,data:{...asset,asset_id:43,id:undefined,asset_type:'file',
+        passthrough:true,visibility:'private',cdn_url:undefined,private_url:'https://cdn.example/private',
+        private_url_expires_at:new Date(Date.now()+60_000).toISOString()}}));
+      return;
+    }
     response.end(JSON.stringify({success:true,data:{...asset,asset_id:42,id:undefined,status:'pending',cdn_url:'https://cdn.example/initial.webp'}}));
   });
   const apiOrigin=await endpoint(async(request,response)=>{
@@ -66,6 +97,9 @@ try{
  const{tools}=await client.listTools();assert.equal(tools.length,10);assert.equal(tools.find(x=>x.name==='delete_asset').annotations.destructiveHint,true);
  const accepted=await client.callTool({name:'upload_asset',arguments:{file_path:${JSON.stringify(file)},visibility:'public',quality:'1080p'}});
  assert.equal(accepted.isError,undefined,JSON.stringify(accepted));assert.equal(accepted.structuredContent.asset_id,42);assert.equal(accepted.structuredContent.ready,false);
+ const original=await client.callTool({name:'upload_asset',arguments:{...${JSON.stringify(originalArgs)},file_path:${JSON.stringify(file)}}});
+ assert.equal(original.isError,undefined);assert.equal(original.structuredContent.asset_id,43);
+ assert.equal(original.structuredContent.visibility,'private');assert.equal(original.structuredContent.ready,true);
  const ready=await client.callTool({name:'wait_for_asset',arguments:{asset_id:42,timeout_ms:1000}});assert.equal(ready.structuredContent.cdn_url,'https://cdn.example/ready.webp');
  const deleted=await client.callTool({name:'delete_asset',arguments:{asset_id:42}});assert.equal(deleted.structuredContent.deletion_status,'deleting');
  const progress=await client.callTool({name:'get_asset_deletion_status',arguments:{asset_id:42}});assert.equal(progress.structuredContent.deletion_status,'deleted');
@@ -76,9 +110,9 @@ try{
   const child=spawn(process.execPath,[script],{cwd:directory,stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',chunk=>{output+=chunk;});child.stderr.on('data',chunk=>{output+=chunk;});
   const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});
-  assert.equal(code,0,output);assert.equal(uploads,1);assert.equal(polls,1);assert.equal(deletion,1);
+  assert.equal(code,0,output);assert.equal(uploads,2);assert.equal(polls,1);assert.equal(deletion,1);
   console.log('Packed SDK/MCP verified in an isolated npm consumer: stdio handshake, schemas, upload/readiness and permanent deletion/progress over separate HTTP origins.');
-  console.log(`SDK artifact integrity: ${sdkPack.integrity}`);
+  console.log(`Verified ${fromRegistry ? 'registry' : 'local'} SDK ${installedSDK.version} integrity: ${installedSDK.integrity}`);
 }finally{
   await Promise.all(servers.map(server=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);})));rmSync(directory,{recursive:true,force:true});
 }

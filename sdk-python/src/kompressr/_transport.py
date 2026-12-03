@@ -132,7 +132,7 @@ class Transport:
         self.retries = max_read_retries
 
     async def request(self, path: str, *, method: str = 'GET', body: Any = None,
-                      fields: dict[str, str] | None = None, file: tuple[str, BinaryIO | bytes] | None = None,
+                      fields: dict[str, str] | None = None, file: tuple[str, BinaryIO | bytes, str] | None = None,
                       parse: Callable[[Any], T], timeout: float | None = None,
                       cancel: CancellationToken | None = None, upload: bool = False,
                       asset_id: int | None = None, recover_upload_id: bool = False) -> T:
@@ -173,7 +173,7 @@ class Transport:
                         if file is not None:
                             # HTTPX renders data fields before the file and reads
                             # binary files in bounded chunks instead of buffering them.
-                            kwargs.update(data=fields or {}, files={'file': (file[0], file[1], 'application/octet-stream')})
+                            kwargs.update(data=fields or {}, files={'file': file})
                         elif body is not None:
                             kwargs['content'] = json_text(body).encode('utf-8')
                         headers = {'Authorization': f'Bearer {self.__key}', 'Accept': 'application/json', 'Accept-Encoding': 'identity'}

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, truncate } from 'node:fs/promises';
+import { deflateRawSync, deflateSync, gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -27,6 +28,34 @@ async function endpoint(handler: (request: IncomingMessage, response: ServerResp
 function client(fetch: Fetch, extra = {}) { return new KompressrClient({ apiKey: 'fixture-key', projectId: project, fetch, maxReadRetries: 0, ...extra }); }
 
 describe('SDK contract and normal follow-up actions', () => {
+  it.each([
+    { assetType: 'image', withAvif: true },
+    { assetType: 'image', withAvif: false },
+    { assetType: 'video', withAvif: false },
+  ])('keeps available upload metrics for $assetType (AVIF $withAvif)', async ({ assetType, withAvif }) => {
+    const metrics = { kompressd_size: 512, savings_percent: 50, output_format: assetType === 'image' ? 'image/webp' : 'video/mp4' };
+    const avif = withAvif ? { cdn_url_avif: 'https://cdn.example/ready.avif', avif_size: 256 } : {};
+    const initial = { ...accepted, asset_type: assetType };
+    const fetch = vi.fn<Fetch>()
+      .mockResolvedValueOnce(envelope(initial))
+      .mockResolvedValueOnce(envelope({ ...status, asset_type: assetType, ...metrics, ...avif }))
+      .mockResolvedValueOnce(envelope({ ...initial, status: 'processed', ...metrics, ...avif }));
+    const files = client(fetch);
+    const upload = () => files.uploadBytes(new Uint8Array([1]), 'upload.bin');
+    const fresh = await upload();
+    expect(fresh.status).toBe('processing');
+    for (const field of ['kompressd_size', 'savings_percent', 'output_format', 'cdn_url_avif', 'avif_size']) {
+      expect(fresh).not.toHaveProperty(field);
+    }
+    for (const result of [await files.waitUntilReady(fresh.id), await upload()]) {
+      expect(result).toMatchObject({ id: fresh.id, status: 'processed', asset_type: assetType, ...metrics, ...avif });
+      if (!withAvif) {
+        expect(result).not.toHaveProperty('cdn_url_avif');
+        expect(result).not.toHaveProperty('avif_size');
+      }
+    }
+  });
+
   it('sends a real multipart file to the upload origin, then fetches current readiness from the API origin', async () => {
     let order: string[] = [], quality: unknown, visibility: unknown, filename = '', receivedBytes = 0;
     const uploadOrigin = await endpoint(async (request, response) => {
@@ -61,6 +90,7 @@ describe('SDK contract and normal follow-up actions', () => {
     expect(first.cdn_url).toBeUndefined();
     const ready = await files.waitUntilReady(first.id); expect(ready.visibility).toBe('private');
     const signed = await files.generatePrivateUrl(first.id); expect(signed.private_url).toContain('/fresh');
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({ expires_in: 3600 });
     expect(fetch.mock.calls[2][0]).toBe('https://kompressr.com/api/upload/42/private-url');
   });
   it('pages through upload-only results and encodes identity/metadata/deletion/status filters', async () => {
@@ -228,5 +258,186 @@ describe('partial upload error recovery', () => {
       });
       expect(calls).toBe(1);
     }
+  });
+});
+
+describe('single dispatch and upload media type', () => {
+  it('returns the first 421 for upload and key rotation', async () => {
+    const calls: string[] = [];
+    const origin = await endpoint(async (request, response) => {
+      calls.push(request.url!);
+      for await (const chunk of request) { void chunk; }
+      response.writeHead(421, { 'Retry-After': '6' });
+      response.end(JSON.stringify({ success: false, code: 'MISDIRECTED' }));
+    });
+    const sdk = new KompressrClient({ apiKey: 'fixture', apiBaseUrl: origin });
+    await expect(sdk.uploadBytes(new Uint8Array([1]), 'p.png')).rejects.toMatchObject({status: 421, code: 'MISDIRECTED', retryAfterMs: 6000});
+    await expect(sdk.platform.rotateUploadKey(userId, keyId)).rejects.toMatchObject({status: 421});
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toBe('/api/upload');
+    expect(calls[1]).toContain('/rotate');
+  });
+
+  it('retains a compressed early rejection and stops streaming the file', async () => {
+    let received = 0;
+    const origin = await endpoint((request, response) => {
+      request.once('data', chunk => {
+        received += chunk.length;
+        request.pause();
+        const denial = gzipSync(JSON.stringify({ success: false, error: 'File rejected.', code: 'PLAN_LIMIT' }));
+        response.writeHead(413, { 'Content-Encoding': 'gzip', 'Content-Length': denial.length, 'Retry-After': '5' });
+        response.write(denial);
+        // Keep the peer open long enough for the response to reach the client.
+        // Closing a socket with unread request bytes can reset it before headers arrive.
+        setTimeout(() => response.end(), 100).unref();
+      });
+    });
+    const directory = await mkdtemp(join(tmpdir(), 'sdk-early-reply-'));
+    resources.push(() => rm(directory, {recursive: true, force: true}));
+    const path = join(directory, 'photo.png');
+    await writeFile(path, '');
+    await truncate(path, 16 * 1024 * 1024);
+    const sdk = new KompressrClient({apiKey: 'fixture', apiBaseUrl: origin});
+    await expect(sdk.uploadFile(path, {timeoutMs: 2500})).rejects.toMatchObject({
+      code: 'PLAN_LIMIT', status: 413, retryAfterMs: 5000, mayHaveSucceeded: false,
+    });
+    expect(received).toBeGreaterThan(0);
+    expect(received).toBeLessThan(16 * 1024 * 1024);
+  });
+
+  it.each([
+    ['raw', deflateRawSync, 'deflate'],
+    ['zlib-wrapped', deflateSync, 'deflate'],
+    ['raw inside gzip', (text: string) => gzipSync(deflateRawSync(text)), 'deflate, gzip'],
+  ] as const)('decodes %s deflate receipts without resending or bypassing the size cap', async (_name, compress, encoding) => {
+    const bodies = [
+      JSON.stringify({ success: true, data: accepted }),
+      JSON.stringify({ success: true, data: accepted, padding: 'x'.repeat(2 * 1024 * 1024) }),
+    ];
+    let uploads = 0;
+    const origin = await endpoint(async (request, response) => {
+      for await (const chunk of request) void chunk;
+      const body = compress(bodies[uploads++]);
+      response.writeHead(200, { 'Content-Encoding': encoding });
+      response.write(body.subarray(0, 1));
+      await new Promise(resolve => setTimeout(resolve, 15));
+      response.end(body.subarray(1));
+    });
+    const sdk = new KompressrClient({apiKey: 'fixture', apiBaseUrl: origin});
+    await expect(sdk.uploadBytes(new Uint8Array(), 'photo.png')).resolves.toMatchObject({id: 42});
+    await expect(sdk.uploadBytes(new Uint8Array(), 'photo.png')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE', status: 200, mayHaveSucceeded: true,
+    });
+    expect(uploads).toBe(2);
+  });
+
+  it('cancels a write response that stalls during the deflate header', async () => {
+    let responding!: () => void;
+    let closed!: () => void;
+    const responseStarted = new Promise<void>(resolve => { responding = resolve; });
+    const connectionClosed = new Promise<void>(resolve => { closed = resolve; });
+    const origin = await endpoint(async (request, response) => {
+      for await (const chunk of request) void chunk;
+      response.once('close', closed);
+      response.writeHead(200, { 'Content-Encoding': 'deflate' });
+      response.write(Buffer.from([0x78]), responding);
+    });
+    const signal = new AbortController();
+    const sdk = new KompressrClient({apiKey: 'fixture', apiBaseUrl: origin});
+    const result = sdk.uploadBytes(new Uint8Array(), 'photo.png', {signal: signal.signal});
+    await responseStarted;
+    signal.abort();
+    await expect(result).rejects.toMatchObject({code: 'REQUEST_CANCELLED', mayHaveSucceeded: true});
+    await connectionClosed;
+  });
+
+  it('preserves uncertainty when the upload socket closes before headers', async () => {
+    let calls = 0;
+    const origin = await endpoint(async request => {
+      for await (const chunk of request) { void chunk; }
+      calls++;
+      request.socket.destroy();
+    });
+    const sdk = new KompressrClient({apiKey: 'fixture', apiBaseUrl: origin});
+    await expect(sdk.uploadBytes(new Uint8Array([1]), 'photo.png')).rejects.toMatchObject({
+      code: 'NETWORK_ERROR', mayHaveSucceeded: true,
+    });
+    expect(calls).toBe(1);
+  });
+
+  it('reports a known failed connection before a write is sent', async () => {
+    const server = createServer();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No fixture address');
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    const sdk = new KompressrClient({apiKey: 'fixture', apiBaseUrl: 'http://127.0.0.1:' + address.port});
+    await expect(sdk.uploadBytes(new Uint8Array([1]), 'p.png')).rejects.toMatchObject({
+      code: 'NETWORK_ERROR', mayHaveSucceeded: false, message: expect.stringContaining('connect/ECONNREFUSED'),
+    });
+    await expect(sdk.deleteAsset(42)).rejects.toMatchObject({
+      code: 'NETWORK_ERROR', assetId: 42, mayHaveSucceeded: false,
+    });
+  });
+
+  it('respects a 30-day Retry-After within the read deadline', async () => {
+    const fetch = vi.fn<Fetch>().mockImplementation(() => Promise.resolve(json({}, 503, {'Retry-After': '2592000'})));
+    await expect(client(fetch, { maxReadRetries: 2 }).getUploadStatus(42, {timeoutMs: 80})).rejects.toMatchObject({
+      code: 'REQUEST_TIMEOUT', status: 503, retryAfterMs: 2592000000,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('writes exactly the inferred, native or explicit media type and rejects invalid overrides locally', async () => {
+    const types: string[] = [];
+    const origin = await endpoint(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      expect(Number(request.headers['content-length'])).toBe(Buffer.concat(chunks).length);
+      const wire = new Request('http://example.test', {method: 'POST',
+        headers: {'Content-Type': request.headers['content-type']!}, body: Buffer.concat(chunks)});
+      types.push(((await wire.formData()).get('file') as File).type);
+      response.end(JSON.stringify({ success: true, data: accepted }));
+    });
+    const sdk = new KompressrClient({apiKey: 'fixture', apiBaseUrl: origin});
+    const bytes = new Uint8Array([7]);
+    await sdk.uploadBytes(bytes, 'product.PNG');
+    await sdk.uploadBytes(bytes, 'unknown.svg');
+    await sdk.uploadBlob(new Blob([bytes], {type: 'image/jpeg'}), 'product.png');
+    await sdk.uploadBytes(bytes, 'product.png', {contentType: 'Application/Octet-Stream'});
+    for (const supplied of ['image/png; profile=ab', 'image/*', 'image/png\n']) {
+      await expect(sdk.uploadBytes(bytes, 'x', {contentType: supplied})).rejects.toMatchObject({code: 'INVALID_ARGUMENT'});
+    }
+    expect(types).toEqual(['image/png', 'application/octet-stream', 'image/jpeg', 'application/octet-stream']);
+  });
+
+  it.each([
+    [{passthrough: true}, {passthrough: true, asset_type: 'image', status: 'processed'}],
+    [{passthrough: true}, {passthrough: true, asset_type: 'file', status: 'processing'}],
+    [{passthrough: false}, {passthrough: true, asset_type: 'file', status: 'processed'}],
+    [{visibility: 'private'}, {visibility: 'public'}],
+    [{visibility: 'public'}, {visibility: 'private', cdn_url: undefined}],
+  ] as const)('preserves recovery on contradictory receipts', async (options, change) => {
+    const fetch = vi.fn<Fetch>().mockResolvedValue(envelope({...accepted, ...change}));
+    await expect(client(fetch).uploadBytes(new Uint8Array(), 'empty', options)).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE', assetId: 42, mayHaveSucceeded: true,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('checks an in-flight receipt against the original request options', async () => {
+    let respond!: (response: Response) => void;
+    const reply = new Promise<Response>(resolve => { respond = resolve; });
+    const fetch = vi.fn<Fetch>().mockReturnValue(reply);
+    const options: { visibility: 'private' | 'public'; passthrough: boolean } = {visibility: 'private', passthrough: true};
+    const pending = client(fetch).uploadBytes(new Uint8Array(), 'photo.png', options);
+    expect(new URL(String(fetch.mock.calls[0][0])).searchParams.get('passthrough')).toBe('true');
+    expect((fetch.mock.calls[0][1]!.body as FormData).get('visibility')).toBe('private');
+    options.visibility = 'public';
+    options.passthrough = false;
+    respond(envelope({
+      ...accepted, cdn_url: undefined, visibility: 'private', status: 'processed', asset_type: 'file', passthrough: true,
+    }));
+    await expect(pending).resolves.toMatchObject({id: 42, visibility: 'private', passthrough: true});
   });
 });

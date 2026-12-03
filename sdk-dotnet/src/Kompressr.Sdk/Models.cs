@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace Kompressr.Sdk;
 
 public class UploadAccepted
@@ -14,6 +15,10 @@ public class UploadAccepted
     public required string AssetType { get; init; }
     public string? CdnUrl { get; init; }
     public string? CdnUrlAvif { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? AvifSize { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public UploadPrimaryRendition? PrimaryRendition { get; init; }
     public string? PrivateUrl { get; init; }
     public string? PrivateUrlExpiresAt { get; init; }
     public IReadOnlyDictionary<string, JsonElement>? Data { get; init; }
@@ -21,6 +26,12 @@ public class UploadAccepted
     public IReadOnlyDictionary<string, string>? Options { get; init; }
     public string? Quality { get; init; }
     public string? Warning { get; init; }
+}
+public sealed class UploadPrimaryRendition
+{
+    public long? KompressdSize { get; init; }
+    public double? SavingsPercent { get; init; }
+    public string? OutputFormat { get; init; }
 }
 public sealed class UploadAsset : UploadAccepted
 {

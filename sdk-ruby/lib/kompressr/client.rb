@@ -84,11 +84,11 @@ module Kompressr
       raise
     end
 
-    def generate_private_url(asset_id, expires_in: 3600, variant: 'webp', timeout: nil, cancel: nil)
+    def generate_private_url(asset_id, expires_in: 3600, variant: nil, timeout: nil, cancel: nil)
       Validation.positive(asset_id, 'asset_id')
       ttl(expires_in)
-      Validation.enum(variant, %w[webp avif], 'variant')
-      @transport.request("/api/upload/#{asset_id}/private-url", method: 'POST', body: { 'expires_in' => expires_in, 'variant' => variant }, timeout: timeout, cancel: cancel, asset_id: asset_id) do |value|
+      Validation.enum(variant, %w[webp avif], 'variant') unless variant.nil?
+      @transport.request("/api/upload/#{asset_id}/private-url", method: 'POST', body: { 'expires_in' => expires_in, 'variant' => variant }.compact, timeout: timeout, cancel: cancel, asset_id: asset_id) do |value|
         result = Validation.private_url(Validation.data(value))
         Validation.bad('API returned a different asset ID.') unless result['asset_id'] == asset_id
         result
@@ -176,7 +176,7 @@ module Kompressr
       Validation.positive(value, 'expires_in', 604_800)
       Validation.invalid('Private URL lifetime must be at least 60 seconds.') if value < 60
     end
-    def upload_source(source, size, name, passthrough: nil, visibility: nil, quality: nil, data: nil, private_url_expires_in: nil, timeout: nil, cancel: nil)
+    def upload_source(source, size, name, passthrough: nil, content_type: nil, visibility: nil, quality: nil, data: nil, private_url_expires_in: nil, timeout: nil, cancel: nil)
       Validation.invalid('passthrough must be a boolean.') unless passthrough.nil? || passthrough.equal?(true) || passthrough.equal?(false)
       path = '/api/upload' + (passthrough.nil? ? '' : "?passthrough=#{passthrough}")
       fields = {}
@@ -187,11 +187,16 @@ module Kompressr
         ttl(private_url_expires_in)
         fields['private_url_expires_in'] = private_url_expires_in.to_s
       end
-      body = Internal::Multipart.new(source, size, name, fields)
+      body = Internal::Multipart.new(source, size, name, fields, Validation.upload_content_type(name, content_type))
       @transport.request(path, method: 'POST', multipart: body, upload: true, timeout: timeout, cancel: cancel, recover_upload_id: true) do |value|
         response = Validation.success(value)
         result = Validation.upload(response['data'], accepted: true)
-        Validation.bad('Passthrough mode was not confirmed; inspect the saved asset ID before retrying.') if passthrough == true && result['passthrough'] != true
+        if passthrough
+          Validation.bad('Invalid original upload receipt.') unless result['passthrough'] == true && result['asset_type'] == 'file' && result['status'] == 'processed'
+        elsif result['passthrough'] == true || result['asset_type'] == 'file'
+          Validation.bad('Upload receipt has the wrong mode.')
+        end
+        Validation.bad('Upload receipt has the wrong visibility.') if visibility && result['visibility'] != visibility
         result['warning'] = response['warning'] if response['warning'].instance_of?(String)
         result
       end
