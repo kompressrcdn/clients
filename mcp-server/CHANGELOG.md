@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0
+
+- Configure image output format and size limits for optimized uploads.
+- Report retained original availability and generate expiring links to private originals.
+
 ## 2.1.0
 
 - Add the optional `passthrough` setting to `upload_asset` for storing original files without optimization.

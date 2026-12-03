@@ -141,12 +141,41 @@ it('signs the primary of AVIF-only and WebP uploads and forwards explicit choice
       private_url: 'https://cdn.example/private.' + variant, expires_at: '2026-10-13T12:00:00Z', expires_in: 3600 } }));
   });
   const { client } = await connected(api);
-  const sign = async (asset_id: number, variant?: 'webp' | 'avif') =>
+  const sign = async (asset_id: number, variant?: 'webp' | 'avif' | 'original') =>
     (await client.callTool({ name: 'generate_private_url', arguments: { asset_id, variant } })).structuredContent;
   expect(await sign(42)).toMatchObject({ variant: 'avif' });
   expect(await sign(43)).toMatchObject({ variant: 'webp' });
   expect(await sign(43, 'avif')).toMatchObject({ variant: 'avif' });
   expect(await sign(43, 'webp')).toMatchObject({ variant: 'webp' });
+  expect(await sign(43, 'original')).toMatchObject({ variant: 'original' });
   expect(bodies).toEqual([{ expires_in: 3600 }, { expires_in: 3600 },
-    { expires_in: 3600, variant: 'avif' }, { expires_in: 3600, variant: 'webp' }]);
+    { expires_in: 3600, variant: 'avif' }, { expires_in: 3600, variant: 'webp' }, { expires_in: 3600, variant: 'original' }]);
+});
+
+it('accepts sizing fields and exposes a retained original before optimization is ready', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mcp-original-'));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'fixture.png');
+  await writeFile(path, 'fixture');
+  const originalUrl = 'https://cdn.example/o/source';
+  const api = await endpoint(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const form = await new Request('http://fixture', {
+      method: 'POST', headers: { 'Content-Type': request.headers['content-type']! }, body: Buffer.concat(chunks),
+    }).formData();
+    expect([...form.keys()]).toEqual(['output_format', 'max_width', 'max_height', 'file']);
+    expect(form.get('output_format')).toBe('both');
+    expect(form.get('max_width')).toBe('640');
+    expect(form.get('max_height')).toBe('480');
+    response.end(JSON.stringify({ success: true, data: {
+      ...accepted, id: undefined, asset_id: 42, status: 'processing', original_available: true, original_url: originalUrl,
+    } }));
+  });
+  const { client } = await connected(api);
+  const result = await client.callTool({ name: 'upload_asset', arguments: {
+    file_path: path, output_format: 'both', max_width: 640, max_height: 480,
+  } });
+  expect(result.structuredContent).toMatchObject({ ready: false, original_available: true, original_url: originalUrl });
+  expect(JSON.stringify(result.content)).toContain('Original download URL');
 });

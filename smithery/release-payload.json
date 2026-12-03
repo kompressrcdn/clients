@@ -4,7 +4,7 @@
   "serverCard": {
     "serverInfo": {
       "name": "kompressr",
-      "version": "2.1.0"
+      "version": "2.2.0"
     },
     "tools": [
       {
@@ -67,7 +67,7 @@
       },
       {
         "name": "upload_asset",
-        "description": "Upload a supported image, video, PDF, font or text asset, or opt into exact-byte passthrough storage on an enabled eligible plan. Acceptance is not readiness: wait for processed before sharing. Project-user scoped upload keys restrict uploads to their identity. The 30-day free trial includes 100 image uploads total, shared across API, SDKs, MCP and dashboard. This allowance does not renew monthly.",
+        "description": "Upload a supported image, video, PDF, font or text asset, or opt into exact-byte passthrough storage on an enabled eligible plan. Wait for processing before sharing an optimized link. A retained original can be available immediately. Project-user scoped upload keys restrict uploads to their identity. The 30-day free trial includes 100 image uploads total, shared across API, SDKs, MCP and dashboard. This allowance does not renew monthly.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -87,6 +87,27 @@
             "passthrough": {
               "description": "Store original bytes without optimization; requires an enabled eligible plan",
               "type": "boolean"
+            },
+            "output_format": {
+              "description": "Output format for optimized still images; AVIF requires plan access",
+              "type": "string",
+              "enum": [
+                "webp",
+                "avif",
+                "both"
+              ]
+            },
+            "max_width": {
+              "description": "Maximum output width in pixels",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
+            },
+            "max_height": {
+              "description": "Maximum output height in pixels",
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647
             },
             "quality": {
               "description": "Video quality only; availability depends on the plan",
@@ -149,7 +170,7 @@
       },
       {
         "name": "get_asset_status",
-        "description": "Inspect processing status and delivery information. Scoped keys only read uploads owned by their identity. A URL is ready only for active processed assets.",
+        "description": "Inspect processing status and delivery information. Scoped keys only read uploads owned by their identity. Check original availability separately from optimized delivery.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -256,7 +277,7 @@
       },
       {
         "name": "generate_private_url",
-        "description": "Generate a fresh expiring URL after private upload processing and application access checks. Scoped keys only sign their own identity private uploads. Expiry does not delete the asset.",
+        "description": "Generate a fresh expiring link after application access checks. A retained original can be signed while optimizing or after optimization fails. Scoped keys only sign their own identity private uploads. Expiry does not delete the asset.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -283,7 +304,8 @@
               "type": "string",
               "enum": [
                 "webp",
-                "avif"
+                "avif",
+                "original"
               ]
             }
           },

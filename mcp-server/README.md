@@ -15,7 +15,7 @@ Configure an MCP client to run the package:
   "mcpServers": {
     "kompressr": {
       "command": "npx",
-      "args": ["-y", "@kompressr/mcp-server@2.1.0"],
+      "args": ["-y", "@kompressr/mcp-server@2.2.0"],
       "env": {
         "KOMPRESSR_API_KEY": "YOUR_PROJECT_OR_SCOPED_KEY",
         "KOMPRESSR_PROJECT_ID": "YOUR_PROJECT_UUID"
@@ -59,6 +59,8 @@ Environment settings override saved values. A different environment key does not
 3. Share a public processed URL, or authorize the private recipient in your app and call `generate_private_url` for a fresh expiring link.
 4. On wait timeout, resume with the saved ID. Do not upload again to recover from a polling timeout.
 
+A retained original can be available while optimization runs. Upload and status tools report original availability. Public originals include a download link. Private upload receipts may include an expiring original link. Verify recipient access before sharing a private link or using `generate_private_url` with `variant: original` to renew it. Passthrough already delivers the source through its primary link.
+
 The 30-day free trial includes 100 image uploads total, shared across API, SDKs, MCP and dashboard. This allowance does not renew monthly. Formats, size, video quality and private delivery remain plan/project dependent. The SDK sends all multipart options before the file, as required by the streaming API.
 
 ## Tools
@@ -69,11 +71,11 @@ All file tools return readable text, a JSON text block and `structuredContent`; 
 
 | Tool | Parameters and behavior |
 | --- | --- |
-| `upload_asset` | Exactly one `file_path` / `file_url`; optional `content_type` (bare media type such as `image/png`), `quality` (`480p`, `720p`, `1080p`, `4k`), `visibility` (`public`/`private`), `private_url_expires_in` (60–604800 seconds), `data` (up to five scalar fields; keys 64/string values 512 UTF-8 bytes, encoded multipart JSON 4096 bytes). Returns acceptance and `ready`. |
+| `upload_asset` | Exactly one `file_path` / `file_url`; optional `content_type` (bare media type such as `image/png`), `output_format` (`webp`, `avif`, `both`), `max_width` and `max_height` (optimized still images), `quality` (`480p`, `720p`, `1080p`, `4k`), `visibility` (`public`/`private`), `private_url_expires_in` (60–604800 seconds), `data` (up to five scalar fields; keys 64/string values 512 UTF-8 bytes, encoded multipart JSON 4096 bytes). Returns acceptance and `ready`. |
 | `get_asset_status` | `asset_id`; processing, visibility, deletion state, byte sizes, savings and readiness. |
 | `wait_for_asset` | `asset_id`, optional `timeout_ms` (1–120000, default 120000); bounded polling. Timeout/error retains the ID. MCP request cancellation stops the wait, not the server job. Private readiness requires a fresh signing call. |
 | `list_assets` | Optional `page` (default 1), `limit` (1–100, default 20), `visibility`, `external_id`, `status` (`pending`, `processing`, `processed`, `failed`, `unprocessable`), `deletion_status` (`active`, `deleting`, `deleted`, `legacy_deleted`), string `data` filters. Lists uploads in the configured project and returns `next_page`. |
-| `generate_private_url` | `asset_id`, optional `expires_in` (60–604800 seconds, default 3600), optional `variant` (`webp`/`avif`), defaulting to the primary. With MCP 2.1.0, pass `"variant": "avif"` for an AVIF-only image. Application must first authorize access. Expiry does not delete the asset. |
+| `generate_private_url` | `asset_id`, optional `expires_in` (60–604800 seconds, default 3600), optional `variant` (`webp`/`avif`/`original`), defaulting to the primary. Use `original` for the retained source of a private optimized upload. Application must first authorize access. Expiry does not delete the asset. |
 | `get_asset_deletion_status` | `asset_id`; processing/deletion state and recorded storage credits. Completed removal does not prove all caches are cleared. |
 | `delete_asset` | `asset_id`; permanent deletion, no undo/cancellation. Acceptance starts background cleanup. Requires deletion permission. |
 | `bulk_delete_assets` | `asset_ids` (1–100 explicit numeric IDs); per-item outcomes and counts. HTTP success can contain failed items. No delete-all selection. |

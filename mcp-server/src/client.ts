@@ -1,5 +1,5 @@
 import { KompressrClient as SDK, KompressrError, resolveEndpoints } from '@kompressr/sdk';
-import type { AssetState, BulkDeletion, CustomerData, DeletionStatus, UploadAsset, UploadOptions as SDKUploadOptions, VideoQuality } from '@kompressr/sdk';
+import type { AssetState, BulkDeletion, CustomerData, DeletionStatus, PrivateUrlVariant, UploadAsset, UploadOptions as SDKUploadOptions, VideoQuality } from '@kompressr/sdk';
 import { cleanupWarning, downloadForUpload, UploadCleanupError } from './download.js';
 
 export type { VideoQuality } from '@kompressr/sdk';
@@ -8,7 +8,7 @@ export type UploadOptions = SDKUploadOptions & { contentType?: string };
 const mediaToken = "[-!#$%&'+.^_\\x60|~0-9A-Za-z]+";
 const bareMediaType = new RegExp('^' + mediaToken + '/' + mediaToken + '(?![\\s\\S])');
 export type AssetVisibility = 'public' | 'private';
-export type PrivateURLVariant = 'webp' | 'avif';
+export type PrivateURLVariant = PrivateUrlVariant;
 export type UploadData = CustomerData;
 export interface ListAssetFilters {
   visibility?: AssetVisibility; externalId?: string; data?: Record<string, string>;

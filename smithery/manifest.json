@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "kompressr",
   "display_name": "Kompressr",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Upload, optimize, manage and deliver files with Kompressr.",
   "long_description": "Upload local files or public file URLs, wait for processing, list uploads, generate expiring private links and permanently delete explicit assets. Requires a Kompressr account with an active trial or paid plan and your own project or eligible scoped API key. The 30-day free trial includes 100 image uploads shared across API and dashboard. The server runs on the MCP client's machine and can read files allowed by that process's operating-system permissions; it does not enforce a directory allowlist. URL uploads download to temporary local storage before uploading to Kompressr. Supply a project UUID to enable upload listing. Account setup tools cannot replace an already configured runtime.",
   "author": {
@@ -75,11 +75,11 @@
     },
     {
       "name": "upload_asset",
-      "description": "Upload a supported image, video, PDF, font or text asset, or opt into exact-byte passthrough storage on an enabled eligible plan. Acceptance is not readiness: wait for processed before sharing. Project-user scoped upload keys restrict uploads to their identity. The 30-day free trial includes 100 image uploads total, shared across API, SDKs, MCP and dashboard. This allowance does not renew monthly."
+      "description": "Upload a supported image, video, PDF, font or text asset, or opt into exact-byte passthrough storage on an enabled eligible plan. Wait for processing before sharing an optimized link. A retained original can be available immediately. Project-user scoped upload keys restrict uploads to their identity. The 30-day free trial includes 100 image uploads total, shared across API, SDKs, MCP and dashboard. This allowance does not renew monthly."
     },
     {
       "name": "get_asset_status",
-      "description": "Inspect processing status and delivery information. Scoped keys only read uploads owned by their identity. A URL is ready only for active processed assets."
+      "description": "Inspect processing status and delivery information. Scoped keys only read uploads owned by their identity. Check original availability separately from optimized delivery."
     },
     {
       "name": "list_assets",
@@ -87,7 +87,7 @@
     },
     {
       "name": "generate_private_url",
-      "description": "Generate a fresh expiring URL after private upload processing and application access checks. Scoped keys only sign their own identity private uploads. Expiry does not delete the asset."
+      "description": "Generate a fresh expiring link after application access checks. A retained original can be signed while optimizing or after optimization fails. Scoped keys only sign their own identity private uploads. Expiry does not delete the asset."
     },
     {
       "name": "wait_for_asset",

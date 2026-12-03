@@ -77,7 +77,7 @@ The 30-day free trial includes 100 image uploads total, shared across API, SDKs,
 
 ## Connect an agent
 
-Configure your MCP client to run `npx -y @kompressr/mcp-server@2.1.0` with a Kompressr key. See the [MCP configuration example](mcp-server/README.md#setup), available tools and permission requirements. MCP uses the JS SDK for file operations; applications can use the SDK directly. For Claude Desktop, follow the [desktop extension walkthrough](smithery/README.md).
+Configure your MCP client to run `npx -y @kompressr/mcp-server@2.2.0` with a Kompressr key. See the [MCP configuration example](mcp-server/README.md#setup), available tools and permission requirements. MCP uses the JS SDK for file operations; applications can use the SDK directly. For Claude Desktop, follow the [desktop extension walkthrough](smithery/README.md).
 
 ## Develop from source
 
