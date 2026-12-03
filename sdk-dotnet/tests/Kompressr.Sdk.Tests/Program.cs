@@ -187,7 +187,7 @@ internal static class Program
                 return Reply.Json(new { success = true, data = new { asset_id = 42, variant, private_url = "https://cdn.example/signed", expires_at = "2030-01-01T00:00:00Z", expires_in = 3600 } });
             });
             var client = Client(server);
-            foreach (var format in new string?[] { null, "webp", "avif" }) {
+            foreach (var format in new string?[] { null, "webp", "avif", "original" }) {
                 var signed = await client.GeneratePrivateUrlAsync(42, new() { Variant = format });
                 Check(signed.Variant == (format ?? "avif"));
                 using var body = JsonDocument.Parse(server.Requests.Last().Body);

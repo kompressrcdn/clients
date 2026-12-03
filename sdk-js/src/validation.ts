@@ -46,7 +46,7 @@ function optionalFields(source: Record<string, unknown>, names: string[]): void 
   for (const name of names) if (source[name] !== undefined && typeof source[name] !== 'string') invalidResponse();
 }
 function safeUrls(source: Record<string, unknown>): void {
-  for (const key of ['cdn_url', 'cdn_url_avif', 'private_url']) {
+  for (const key of ['cdn_url', 'cdn_url_avif', 'private_url', 'original_url', 'original_private_url']) {
     if (source[key] === undefined) continue;
     const value = string(source[key]);
     try { const parsed = new URL(value); if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) invalidResponse(); }
@@ -74,6 +74,16 @@ export function upload(value: unknown, accepted = false): Omit<UploadAccepted, '
   if ((v.kompressd_size !== undefined || !accepted) && number(v.kompressd_size, true) < 0) invalidResponse();
   if (v.savings_percent !== undefined || !accepted) number(v.savings_percent);
   safeUrls(v);
+  if (v.original_available !== undefined && typeof v.original_available !== 'boolean') invalidResponse();
+  const originalPublic = v.original_url !== undefined;
+  const originalPrivate = v.original_private_url !== undefined;
+  if (originalPrivate || v.original_private_url_expires_at !== undefined) {
+    if (!accepted || visibility !== 'private' || !originalPrivate) invalidResponse('Unexpected private original link.');
+    string(v.original_private_url_expires_at);
+  }
+  if (v.original_available === true || originalPublic || originalPrivate) {
+    if (deletion_status !== 'active' || v.passthrough === true || (originalPublic && visibility !== 'public')) invalidResponse('Unexpected original file availability.');
+  }
   if (visibility === 'private' && (v.cdn_url !== undefined || v.cdn_url_avif !== undefined)) invalidResponse('Private asset response contains a public URL.');
   if (deletion_status !== 'active' && (v.cdn_url !== undefined || v.cdn_url_avif !== undefined || v.private_url !== undefined)) invalidResponse('Deleted asset response contains a delivery URL.');
   if (v.data !== undefined) { try { customerData(v.data as CustomerData, 8192); } catch { invalidResponse('Invalid customer data response.'); } }
@@ -88,7 +98,7 @@ export function uploadAsset(value: unknown): UploadAsset {
 }
 export function privateUrl(value: unknown): PrivateUrl {
   const v = record(value);
-  if (number(v.asset_id, true) < 1 || !['webp', 'avif'].includes(string(v.variant))) invalidResponse();
+  if (number(v.asset_id, true) < 1 || !['webp', 'avif', 'original'].includes(string(v.variant))) invalidResponse();
   safeUrls(v); string(v.private_url); string(v.expires_at);
   if (number(v.expires_in, true) < 60 || (v.expires_in as number) > 604800) invalidResponse();
   return v as unknown as PrivateUrl;

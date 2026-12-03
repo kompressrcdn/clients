@@ -15,7 +15,13 @@ export interface ClientOptions {
   fetch?: Fetch;
 }
 export interface RequestOptions { signal?: AbortSignal; timeoutMs?: number }
+export type ImageOutputFormat = 'webp' | 'avif' | 'both';
+export type PrivateUrlVariant = 'webp' | 'avif' | 'original';
+
 export interface UploadOptions extends RequestOptions {
+  outputFormat?: ImageOutputFormat;
+  maxWidth?: number;
+  maxHeight?: number;
   passthrough?: boolean;
   contentType?: string;
   visibility?: Visibility;
@@ -33,6 +39,10 @@ export interface UploadAccepted {
   visibility: Visibility;
   original_name: string;
   original_size: number;
+  original_available?: boolean;
+  original_url?: string;
+  original_private_url?: string;
+  original_private_url_expires_at?: string;
   asset_type: string;
   cdn_url?: string;
   cdn_url_avif?: string;
@@ -48,7 +58,7 @@ export interface UploadAccepted {
   quality?: VideoQuality;
   warning?: string;
 }
-export interface UploadAsset extends Omit<UploadAccepted, 'original_name'> {
+export interface UploadAsset extends Omit<UploadAccepted, 'original_name' | 'original_private_url' | 'original_private_url_expires_at'> {
   original_name?: string;
   kompressd_size: number;
   savings_percent: number;
@@ -58,7 +68,7 @@ export interface UploadAsset extends Omit<UploadAccepted, 'original_name'> {
 }
 export interface PrivateUrl {
   asset_id: number;
-  variant: 'webp' | 'avif';
+  variant: PrivateUrlVariant;
   private_url: string;
   expires_at: string;
   expires_in: number;

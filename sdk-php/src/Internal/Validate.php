@@ -79,7 +79,7 @@ final class Validate
     }
     public static function urls(#[\SensitiveParameter] \stdClass $v): void
     {
-        foreach (['cdn_url', 'cdn_url_avif', 'private_url'] as $name) {
+        foreach (['cdn_url', 'cdn_url_avif', 'private_url', 'original_url', 'original_private_url'] as $name) {
             if (!property_exists($v, $name)) continue;
             $url = parse_url(self::string($v->{$name}));
             if (!$url || !in_array($url['scheme'] ?? '', ['http', 'https'], true) || empty($url['host']) || isset($url['user']) || isset($url['pass']) || preg_match('/[\x00-\x20\x7f]/', $v->{$name})) self::response('Invalid delivery URL.');
@@ -101,6 +101,15 @@ final class Validate
         self::optionalStrings($v, ['original_name', 'deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at']);
         if (property_exists($v, 'passthrough') && !is_bool($v->passthrough)) self::response();
         self::string($v->asset_type ?? null); self::urls($v);
+        if (property_exists($v, 'original_available') && !is_bool($v->original_available)) self::response();
+        $originalPublic = property_exists($v, 'original_url');
+        $originalPrivate = property_exists($v, 'original_private_url');
+        if ($originalPrivate || property_exists($v, 'original_private_url_expires_at')) {
+            if (!$accepted || $v->visibility !== 'private' || !$originalPrivate) self::response();
+            self::string($v->original_private_url_expires_at ?? null);
+        }
+        if ((($v->original_available ?? false) || $originalPublic || $originalPrivate)
+            && ($v->deletion_status !== 'active' || ($v->passthrough ?? false) || ($originalPublic && $v->visibility !== 'public'))) self::response();
         if ($v->visibility === 'private' && (property_exists($v, 'cdn_url') || property_exists($v, 'cdn_url_avif'))) self::response('Private asset response contains a public URL.');
         if ($v->deletion_status !== 'active' && (property_exists($v, 'cdn_url') || property_exists($v, 'cdn_url_avif') || property_exists($v, 'private_url'))) self::response('Deleted asset response contains a delivery URL.');
         if (property_exists($v, 'data')) { try { self::data($v->data, 8192); } catch (KompressrException) { self::response('Invalid customer data response.'); } }
@@ -114,7 +123,7 @@ final class Validate
     public static function privateUrl(#[\SensitiveParameter] mixed $value): array
     {
         $v = self::object($value); self::outId($v->asset_id ?? null);
-        if (!in_array($v->variant ?? null, ['webp', 'avif'], true)) self::response();
+        if (!in_array($v->variant ?? null, ['webp', 'avif', 'original'], true)) self::response();
         self::urls($v); self::string($v->private_url ?? null); self::string($v->expires_at ?? null);
         $ttl = self::number($v->expires_in ?? null, true); if ($ttl < 60 || $ttl > 604800) self::response();
         return self::array($v);

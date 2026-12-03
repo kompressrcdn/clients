@@ -190,6 +190,21 @@ internal static class Validation
             if (String(Field(value, "deletion_status")) != "active" || (String(Field(value, "visibility")) == "private" && key != "private_url"))
                 throw KompressrException.BadResponse();
         }
+        var originalAvailable = value.TryGetProperty("original_available", out var availability) && Boolean(availability);
+        var originalPublic = value.TryGetProperty("original_url", out var publicOriginal);
+        var originalPrivate = value.TryGetProperty("original_private_url", out var privateOriginal);
+        var originalExpiry = value.TryGetProperty("original_private_url_expires_at", out var expiry);
+        var visibility = String(Field(value, "visibility"));
+        if (originalPublic) Url(publicOriginal);
+        if (originalPrivate || originalExpiry)
+        {
+            if (!accepted || visibility != "private" || !originalPrivate || !originalExpiry) throw KompressrException.BadResponse();
+            Url(privateOriginal);
+            String(expiry);
+        }
+        if ((originalAvailable || originalPublic || originalPrivate)
+            && (String(Field(value, "deletion_status")) != "active" || passthrough.ValueKind == JsonValueKind.True
+                || (originalPublic && visibility != "public"))) throw KompressrException.BadResponse();
         if (value.TryGetProperty("data", out var data)) MetadataResponse(data);
         if (value.TryGetProperty("options", out var options))
             foreach (var field in Object(options).EnumerateObject()) if (field.Value.ValueKind != JsonValueKind.String) throw KompressrException.BadResponse();
@@ -201,11 +216,12 @@ internal static class Validation
         Boolean(Field(value, "can_generate_private_url"));
         return Decode<UploadAsset>(value);
     }
-    internal static PrivateUrl SignedUrl(JsonElement envelope, long id)
+    internal static PrivateUrl SignedUrl(JsonElement envelope, long id, string? requestedVariant)
     {
         var value = Data(envelope);
         if (Integer(Field(value, "asset_id"), 1) != id) throw KompressrException.BadResponse();
-        EnumValue(Field(value, "variant"), "webp", "avif");
+        EnumValue(Field(value, "variant"), "webp", "avif", "original");
+        if (requestedVariant == "original" && String(Field(value, "variant")) != "original") throw KompressrException.BadResponse();
         Url(Field(value, "private_url"));
         return new() { AssetId = id, Variant = String(Field(value, "variant")), Url = String(Field(value, "private_url")),
             ExpiresAt = String(Field(value, "expires_at")), ExpiresIn = (int)Integer(Field(value, "expires_in"), 60, 604800) };

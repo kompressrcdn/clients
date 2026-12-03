@@ -18,6 +18,10 @@ public final class Options {
         public static Upload privateFile() { return new Upload("private", null, null, null); }
         public static Upload publicFile() { return new Upload("public", null, null, null); }
     }
+    /** Optional format and pixel bounds for an optimized still image. */
+    public record ImageOutput(String format, Integer maxWidth, Integer maxHeight) {
+        public static final ImageOutput DEFAULT = new ImageOutput(null, null, null);
+    }
     public record Wait(Duration timeout, Duration pollInterval, CancellationToken cancellation) {
         public static final Wait DEFAULT = new Wait(null, null, null);
     }

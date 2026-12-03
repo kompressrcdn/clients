@@ -21,6 +21,10 @@ public class UploadAccepted
     public UploadPrimaryRendition? PrimaryRendition { get; init; }
     public string? PrivateUrl { get; init; }
     public string? PrivateUrlExpiresAt { get; init; }
+    public bool? OriginalAvailable { get; init; }
+    public string? OriginalUrl { get; init; }
+    public string? OriginalPrivateUrl { get; init; }
+    public string? OriginalPrivateUrlExpiresAt { get; init; }
     public IReadOnlyDictionary<string, JsonElement>? Data { get; init; }
     public string? ExternalId { get; init; }
     public IReadOnlyDictionary<string, string>? Options { get; init; }

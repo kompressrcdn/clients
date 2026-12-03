@@ -5,7 +5,7 @@ import { KompressrError, invalid, invalidResponse } from './errors.js';
 import { createDeadline, delay, Transport } from './transport.js';
 import { assetId, assetState, bulk, customerData, deletionFilter, page, positive, privateUrl, record, upload, uploadAsset, uuid } from './validation.js';
 import { PlatformClient } from './platform.js';
-import type { AssetFilters, AssetState, BulkDeletion, ClientOptions, Page, RequestOptions, UploadAccepted, UploadAsset, UploadFilters, UploadOptions, WaitOptions } from './types.js';
+import type { AssetFilters, AssetState, BulkDeletion, ClientOptions, Page, PrivateUrlVariant, RequestOptions, UploadAccepted, UploadAsset, UploadFilters, UploadOptions, WaitOptions } from './types.js';
 
 const mediaToken = "[-!#$%&'+.^_\\x60|~0-9A-Za-z]+";
 const bareMediaType = new RegExp('^' + mediaToken + '/' + mediaToken + '(?![\\s\\S])');
@@ -59,6 +59,12 @@ export class KompressrClient {
       if (!['480p', '720p', '1080p', '4k'].includes(options.quality)) invalid('Unsupported video quality.');
       form.append('kmp-quality', options.quality);
     }
+    if (options.outputFormat !== undefined) {
+      if (!['webp', 'avif', 'both'].includes(options.outputFormat)) invalid('Use webp, avif or both for outputFormat.');
+      form.append('output_format', options.outputFormat);
+    }
+    if (options.maxWidth !== undefined) form.append('max_width', String(positive(options.maxWidth, 'maxWidth')));
+    if (options.maxHeight !== undefined) form.append('max_height', String(positive(options.maxHeight, 'maxHeight')));
     if (options.privateUrlExpiresIn !== undefined) {
       const ttl = positive(options.privateUrlExpiresIn, 'privateUrlExpiresIn', 604800);
       if (ttl < 60) invalid('Private URL lifetime must be at least 60 seconds.');
@@ -114,9 +120,9 @@ export class KompressrClient {
       throw error;
     } finally { deadline.dispose(); }
   }
-  async generatePrivateUrl(id: number, options: RequestOptions & { expiresIn?: number; variant?: 'webp' | 'avif' } = {}) {
+  async generatePrivateUrl(id: number, options: RequestOptions & { expiresIn?: number; variant?: PrivateUrlVariant } = {}) {
     const expires = positive(options.expiresIn ?? 3600, 'expiresIn', 604800);
-    if (expires < 60 || (options.variant !== undefined && !['webp', 'avif'].includes(options.variant))) invalid('Use a supported variant and lifetime from 60 to 604800 seconds.');
+    if (expires < 60 || (options.variant !== undefined && !['webp', 'avif', 'original'].includes(options.variant))) invalid('Use a supported variant and lifetime from 60 to 604800 seconds.');
     const requestedId = assetId(id);
     return this.transport.mutate(`/api/upload/${requestedId}/private-url`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expires_in: expires, variant: options.variant }),
@@ -125,6 +131,7 @@ export class KompressrClient {
       if (response.success !== true) invalidResponse();
       const result = privateUrl(response.data);
       if (result.asset_id !== id) invalidResponse('API returned a different asset ID.');
+      if (options.variant === 'original' && result.variant !== 'original') invalidResponse('API returned a different file variant.');
       return result;
     }, options, { assetId: requestedId });
   }

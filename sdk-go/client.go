@@ -170,6 +170,25 @@ func (c *Client) uploadReader(ctx context.Context, source io.ReadCloser, size in
 		}
 		_ = form.WriteField("kmp-quality", o.Quality)
 	}
+	if o.OutputFormat != "" {
+		switch o.OutputFormat {
+		case "webp", "avif", "both":
+			_ = form.WriteField("output_format", o.OutputFormat)
+		default:
+			return zero, invalid("Use webp, avif or both for the output format.")
+		}
+	}
+	for _, bound := range []struct {
+		name   string
+		pixels int
+	}{{"max_width", o.MaxWidth}, {"max_height", o.MaxHeight}} {
+		if bound.pixels < 0 || bound.pixels > 2147483647 {
+			return zero, invalid("Image bounds must be positive integers of at most 2147483647.")
+		}
+		if bound.pixels > 0 {
+			_ = form.WriteField(bound.name, strconv.Itoa(bound.pixels))
+		}
+	}
 	if o.PrivateURLExpiresIn != 0 {
 		if o.PrivateURLExpiresIn < 60 || o.PrivateURLExpiresIn > 604800 {
 			return zero, invalid("Private URL lifetime must be between 60 and 604800 seconds.")
@@ -405,7 +424,7 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 		ttl = 3600
 	}
 	variant := o.Variant
-	if ttl < 60 || ttl > 604800 || (variant != "" && variant != "webp" && variant != "avif") {
+	if ttl < 60 || ttl > 604800 || (variant != "" && variant != "webp" && variant != "avif" && variant != "original") {
 		return zero, invalid("Use a supported variant and lifetime from 60 to 604800 seconds.")
 	}
 	body := map[string]any{"expires_in": ttl}
@@ -423,7 +442,7 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 			return zero, e
 		}
 		v, e := parsePrivateURL(d)
-		if e == nil && v.AssetID != id {
+		if e == nil && (v.AssetID != id || (variant == "original" && v.Variant != variant)) {
 			e = badResponse()
 		}
 		return v, e

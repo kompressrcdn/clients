@@ -124,7 +124,7 @@ def optional_strings(value: dict[str, Any], names: tuple[str, ...]) -> None:
 
 
 def safe_urls(value: dict[str, Any]) -> None:
-    for key in ('cdn_url', 'cdn_url_avif', 'private_url'):
+    for key in ('cdn_url', 'cdn_url_avif', 'private_url', 'original_url', 'original_private_url'):
         if key not in value:
             continue
         text = string(value[key])
@@ -185,9 +185,20 @@ def upload(value: Any, *, accepted: bool = False) -> dict[str, Any]:
     if 'savings_percent' in v or not accepted:
         number(v.get('savings_percent'))
     safe_urls(v)
+    if 'original_available' in v and type(v['original_available']) is not bool:
+        invalid_response()
+    original_public = 'original_url' in v
+    original_private = 'original_private_url' in v
+    if original_private or 'original_private_url_expires_at' in v:
+        if not accepted or v['visibility'] != 'private' or not original_private:
+            invalid_response()
+        string(v.get('original_private_url_expires_at'))
+    if v.get('original_available') is True or original_public or original_private:
+        if v['deletion_status'] != 'active' or v.get('passthrough') is True or (original_public and v['visibility'] != 'public'):
+            invalid_response()
     if v['visibility'] == 'private' and any(k in v for k in ('cdn_url', 'cdn_url_avif')):
         invalid_response('Private asset response contains a public URL.')
-    if v['deletion_status'] != 'active' and any(k in v for k in ('cdn_url', 'cdn_url_avif', 'private_url')):
+    if v['deletion_status'] != 'active' and any(k in v for k in ('cdn_url', 'cdn_url_avif', 'private_url', 'original_url', 'original_private_url')):
         invalid_response('Deleted asset response contains a delivery URL.')
     if 'data' in v:
         try:
@@ -215,7 +226,7 @@ def upload_asset(value: Any) -> UploadAsset:
 
 def private_url(value: Any) -> PrivateUrl:
     v = record(value)
-    if integer(v.get('asset_id')) < 1 or string(v.get('variant')) not in ('webp', 'avif'):
+    if integer(v.get('asset_id')) < 1 or string(v.get('variant')) not in ('webp', 'avif', 'original'):
         invalid_response()
     safe_urls(v)
     string(v.get('private_url'))

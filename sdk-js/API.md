@@ -1,6 +1,6 @@
 # SDK API reference
 
-This reference describes the `1.2.0` client. Import `KompressrClient`, `PlatformClient`, `KompressrError` and the exported TypeScript types from `@kompressr/sdk`. The package provides ESM and CommonJS entry points. All methods are asynchronous unless described otherwise.
+This reference describes the `1.3.0` client. Import `KompressrClient`, `PlatformClient`, `KompressrError` and the exported TypeScript types from `@kompressr/sdk`. The package provides ESM and CommonJS entry points. All methods are asynchronous unless described otherwise.
 
 ## Constructor
 
@@ -47,13 +47,13 @@ Asset IDs are positive safe JS integers. Platform/project/key identifiers are UU
 | `uploadBlob(blob, filename, options?)` | Blob, filename, `UploadOptions` | `UploadAccepted`; explicit filename; invalid/control-character names rejected |
 | `getUploadStatus(id, options?)` | Numeric asset ID, `RequestOptions` | `UploadAsset`; server-reported current processing/deletion/delivery state |
 | `waitUntilReady(id, options?)` | Numeric ID, `WaitOptions` | Active processed `UploadAsset`; fails on terminal/deleting state or deadline/cancellation |
-| `generatePrivateUrl(id, options?)` | Numeric ID, `RequestOptions` plus `expiresIn?`, `variant?` | `PrivateUrl`; only processed private files; omit `variant` to sign the primary, or select an available `webp` or `avif` |
+| `generatePrivateUrl(id, options?)` | Numeric ID, `RequestOptions` plus `expiresIn?`, `variant?` | `PrivateUrl`; omit `variant` to sign the primary, or select `webp`, `avif`, or `original` |
 
 Uploads require `upload`; status/waiting require `status`; signing requires `private_url` on a scoped key. Plan/project policy and identity ownership are enforced by the server. A filename does not establish format support or upload entitlement.
 
 `WaitOptions` adds `pollIntervalMs` (default 2000, maximum 30000) and uses `timeoutMs` as the total waiting budget (default 120000). A stopped wait returns `WAIT_TIMEOUT`/`WAIT_CANCELLED` with `assetId`. Failed/unprocessable/unknown processing returns `PROCESSING_FAILED`; nonactive deletion returns `ASSET_DELETED`. A processed private result is ready to obtain a link; the helper does not mint one automatically.
 
-`generatePrivateUrl` defaults to `expiresIn: 3600`, integer seconds between 60 and 604800. Requesting unavailable AVIF or an unprocessed/public file yields the server's error. It returns `{ asset_id, variant, private_url, expires_at, expires_in }`. Links are authorization material and should not enter routine logs.
+`generatePrivateUrl` defaults to `expiresIn: 3600`, integer seconds between 60 and 604800. The service rejects unavailable variants and public uploads. It returns `{ asset_id, variant, private_url, expires_at, expires_in }`. Links are authorization material and should not enter routine logs.
 
 ### Upload result fields
 
@@ -123,3 +123,9 @@ The SDK puts the optional boolean in the URL query, before dispatch; it is never
 If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
 
 Set `contentType` in upload options to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.
+
+## Image output and retained originals
+
+Use `outputFormat`, `maxWidth`, and `maxHeight` on optimized still images. The server defaults to WebP at the plan bounds. Supply one or both positive pixel limits to fit the image proportionally without cropping or enlargement. AVIF and `both` require plan access. Processing is ready once the requested outputs finish.
+
+Upload receipts, status and list items use the wire field names below. When original delivery is enabled, `original_available` indicates that the source of an optimized upload was stored. A public upload can include `original_url` in its receipt, status and list entry. A private upload receipt can include `original_private_url` and `original_private_url_expires_at`. Private status and list entries report availability without a signed source link. Use `generatePrivateUrl(id, { variant: 'original' })` to refresh a private original link, including while optimization is pending or after it fails. Keep private links out of logs. Passthrough already serves its original bytes through the primary link. The readiness helpers continue to track the requested optimized output.

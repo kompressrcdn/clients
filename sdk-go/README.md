@@ -7,7 +7,7 @@ Requires Go 1.24 or newer. The SDK uses only the standard library and works with
 ## Install
 
 ```sh
-go get github.com/kompressrcdn/clients/sdk-go@v0.3.0
+go get github.com/kompressrcdn/clients/sdk-go@v0.4.0
 ```
 
 ## Upload a file

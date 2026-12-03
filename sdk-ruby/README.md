@@ -11,7 +11,7 @@ Bundler installs the required standard-library gems when your Ruby version bundl
 Add to your application's Gemfile:
 
 ```ruby
-gem 'kompressr-sdk', '~> 0.3.0', require: 'kompressr'
+gem 'kompressr-sdk', '~> 0.4.0', require: 'kompressr'
 ```
 
 Run `bundle install`. For a standalone script, install with `gem install kompressr-sdk` and load it with `require 'kompressr'`. The gem declares its Ruby standard-gem dependencies and has no framework dependency.
@@ -144,7 +144,7 @@ bundle install
 ruby scripts/verify.rb
 ```
 
-Verification uses local HTTP/TLS fixtures, builds `pkg/kompressr-sdk-0.3.0.gem`, installs it in an isolated gem directory and reruns the regressions against the installed package. It requires no live service credentials. For release verification, run `node scripts/verify-all.mjs ruby` from the repository root instead of the native command; it runs the native verifier plus shared contract, source and archive checks and requires Node.js and Python 3 as well as Ruby.
+Verification uses local HTTP/TLS fixtures, builds `pkg/kompressr-sdk-0.4.0.gem`, installs it in an isolated gem directory and reruns the regressions against the installed package. It requires no live service credentials. For release verification, run `node scripts/verify-all.mjs ruby` from the repository root instead of the native command; it runs the native verifier plus shared contract, source and archive checks and requires Node.js and Python 3 as well as Ruby.
 
 Report security issues privately using the repository's [security policy](https://github.com/kompressrcdn/clients/blob/main/SECURITY.md). MIT licensed; see [LICENSE](https://github.com/kompressrcdn/clients/blob/main/sdk-ruby/LICENSE).
 

@@ -170,7 +170,7 @@ try {
         $server = new FixtureServer([['json' => ['success' => true, 'data' => $private]], ['json' => ['success' => true, 'data' => $link]]]);
         $c = $server->client(); check($c->waitUntilReady(42)['visibility'] === 'private'); check($c->generatePrivateUrl(42, ['expiresIn' => 60]) === $link);
         check(json_decode($server->requests()[1]['body'], true) === ['expires_in' => 60]);
-        foreach ([null, 'avif', 'webp'] as $variant) {
+        foreach ([null, 'avif', 'webp', 'original'] as $variant) {
             $link['variant'] = $variant ?? 'avif';
             $server = fixtureServer(['success' => true, 'data' => $link]);
             $options = $variant === null ? [] : ['variant' => $variant];

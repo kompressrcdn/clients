@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Add WebP and AVIF output choices and maximum dimensions for optimized still images.
+- Expose retained original availability and links, and support signing a private original independently of optimization.
+
 ## 0.3.0
 
 - Expose output format, sizes, and additional delivery URLs in upload results when the server provides them.

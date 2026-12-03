@@ -34,6 +34,11 @@ public final class Models {
     public record UploadReceipt(UploadAccepted upload, Long kompressdSize, Double savingsPercent, String outputFormat, Long avifSize) {}
     /** Upload status with the size of the optional public AVIF rendition. */
     public record UploadStatus(UploadAsset asset, Long avifSize) {}
+    /** Optional source availability and links. A private source link may be issued in an upload receipt. */
+    public record Original(Boolean available, String url, String privateUrl, String privateUrlExpiresAt) {
+        @Override public String toString() { return "Original[available=" + available + "]"; }
+    }
+    public record WithOriginal<T>(T result, Original original) {}
     public record PrivateUrl(long assetId, String variant, String privateUrl, String expiresAt, int expiresIn) {
         @Override public String toString() { return "PrivateUrl[assetId=" + assetId + ", variant=" + variant + "]"; }
     }

@@ -1,6 +1,6 @@
 {
-  "contractVersion": "1.0.0",
-  "snapshotId": "2026-11-21",
+  "contractVersion": "1.1.0",
+  "snapshotId": "2026-12-03",
   "snapshot": "kompressr-api.yaml",
-  "sha256": "17ad332fb2261c63a28fe0d126ea37599f8cfef88abd233894a9c61be6d62da3"
+  "sha256": "c25c52472f48575895ad12f3a5e245f2e8060915b8a382a5c8758e3be45b72f7"
 }

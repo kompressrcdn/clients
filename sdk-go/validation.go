@@ -276,7 +276,7 @@ func validURL(s string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil
 }
 func validateURLs(m map[string]json.RawMessage) error {
-	for _, n := range []string{"cdn_url", "cdn_url_avif", "private_url"} {
+	for _, n := range []string{"cdn_url", "cdn_url_avif", "private_url", "original_url", "original_private_url"} {
 		if v, ok := m[n]; ok {
 			var s string
 			if json.Unmarshal(v, &s) != nil || !validURL(s) {
@@ -319,13 +319,18 @@ func parseUpload(raw json.RawMessage, accepted bool) (UploadReceipt, error) {
 	if err = stringFields(m, accepted, "original_name"); err != nil {
 		return out, err
 	}
-	if err = stringFields(m, false, "deletion_requested_at", "external_id", "created_at", "input_format", "output_format", "private_url_expires_at", "quality", "warning"); err != nil {
+	if err = stringFields(m, false, "deletion_requested_at", "external_id", "created_at", "input_format", "output_format", "private_url_expires_at", "original_private_url_expires_at", "quality", "warning"); err != nil {
 		return out, err
 	}
 	if v, ok := m["passthrough"]; ok {
 		var flag bool
 		if !nonnull(v) || json.Unmarshal(v, &flag) != nil {
 			return out, badResponse()
+		}
+	}
+	if _, ok := m["original_available"]; ok {
+		if err = booleanField(m, "original_available"); err != nil {
+			return out, err
 		}
 	}
 	// Acceptance uses asset_id on the wire. Ignore any unrelated id extension;
@@ -347,6 +352,17 @@ func parseUpload(raw json.RawMessage, accepted bool) (UploadReceipt, error) {
 	}
 	if err = validateURLs(m); err != nil {
 		return out, err
+	}
+	_, originalPublic := m["original_url"]
+	_, originalPrivate := m["original_private_url"]
+	_, originalExpiry := m["original_private_url_expires_at"]
+	if (originalPrivate || originalExpiry) && (!accepted || out.Visibility != Private || !originalPrivate || out.OriginalPrivateURLExpiresAt == "") {
+		return out, badResponse()
+	}
+	available := out.OriginalAvailable != nil && *out.OriginalAvailable
+	passthrough := out.Passthrough != nil && *out.Passthrough
+	if (available || originalPublic || originalPrivate) && (out.DeletionStatus != Active || passthrough || (originalPublic && out.Visibility != Public)) {
+		return out, badResponse()
 	}
 	_, cdn := m["cdn_url"]
 	_, avif := m["cdn_url_avif"]
@@ -404,7 +420,7 @@ func parsePrivateURL(raw json.RawMessage) (PrivateURL, error) {
 	if e = stringFields(m, true, "variant", "private_url", "expires_at"); e != nil {
 		return out, e
 	}
-	if decodeExact(raw, &out) != nil || !validURL(out.PrivateURL) || (out.Variant != "webp" && out.Variant != "avif") || out.ExpiresIn < 60 || out.ExpiresIn > 604800 {
+	if decodeExact(raw, &out) != nil || !validURL(out.PrivateURL) || (out.Variant != "webp" && out.Variant != "avif" && out.Variant != "original") || out.ExpiresIn < 60 || out.ExpiresIn > 604800 {
 		return out, badResponse()
 	}
 	return out, nil

@@ -91,6 +91,12 @@ public sealed class KompressrClient
         {
             if (options?.Visibility is { } visibility) form.Add(new StringContent(Validation.Choice(visibility, "public", "private")), "visibility");
             if (options?.Quality is { } quality) form.Add(new StringContent(Validation.Choice(quality, "480p", "720p", "1080p", "4k")), "kmp-quality");
+            if (options?.OutputFormat is { } format)
+                form.Add(new StringContent(Validation.Choice(format, "webp", "avif", "both")), "output_format");
+            if (options?.MaxWidth is { } width)
+                form.Add(new StringContent(Validation.Positive(width, "MaxWidth").ToString(CultureInfo.InvariantCulture)), "max_width");
+            if (options?.MaxHeight is { } height)
+                form.Add(new StringContent(Validation.Positive(height, "MaxHeight").ToString(CultureInfo.InvariantCulture)), "max_height");
             if (options?.PrivateUrlExpiresIn is { } ttl)
             {
                 if (ttl is < 60 or > 604800) throw KompressrException.Invalid("Private URL lifetime must be from 60 to 604800 seconds.");
@@ -149,8 +155,8 @@ public sealed class KompressrClient
         Validation.Id(id);
         options ??= new();
         if (options.ExpiresIn is < 60 or > 604800) throw KompressrException.Invalid("Private URL lifetime must be from 60 to 604800 seconds.");
-        if (options.Variant is not null) Validation.Choice(options.Variant, "webp", "avif");
-        return transport.SendAsync($"/api/upload/{id}/private-url", HttpMethod.Post, body => Validation.SignedUrl(body, id), options, cancellationToken,
+        if (options.Variant is not null) Validation.Choice(options.Variant, "webp", "avif", "original");
+        return transport.SendAsync($"/api/upload/{id}/private-url", HttpMethod.Post, body => Validation.SignedUrl(body, id, options.Variant), options, cancellationToken,
             Transport.Json(new { expires_in = options.ExpiresIn, variant = options.Variant }), assetId: id);
     }
     public Task<Page<UploadAsset>> ListUploadsAsync(UploadFilters? options = null, CancellationToken cancellationToken = default) => ListUploadsPageAsync(options ?? new(), null, cancellationToken);

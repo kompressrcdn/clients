@@ -87,10 +87,11 @@ module Kompressr
     def generate_private_url(asset_id, expires_in: 3600, variant: nil, timeout: nil, cancel: nil)
       Validation.positive(asset_id, 'asset_id')
       ttl(expires_in)
-      Validation.enum(variant, %w[webp avif], 'variant') unless variant.nil?
+      Validation.enum(variant, %w[webp avif original], 'variant') unless variant.nil?
       @transport.request("/api/upload/#{asset_id}/private-url", method: 'POST', body: { 'expires_in' => expires_in, 'variant' => variant }.compact, timeout: timeout, cancel: cancel, asset_id: asset_id) do |value|
         result = Validation.private_url(Validation.data(value))
         Validation.bad('API returned a different asset ID.') unless result['asset_id'] == asset_id
+        Validation.bad('API returned a different file variant.') if variant == 'original' && result['variant'] != 'original'
         result
       end
     end
@@ -176,13 +177,17 @@ module Kompressr
       Validation.positive(value, 'expires_in', 604_800)
       Validation.invalid('Private URL lifetime must be at least 60 seconds.') if value < 60
     end
-    def upload_source(source, size, name, passthrough: nil, content_type: nil, visibility: nil, quality: nil, data: nil, private_url_expires_in: nil, timeout: nil, cancel: nil)
+    def upload_source(source, size, name, passthrough: nil, content_type: nil, visibility: nil, quality: nil, data: nil, private_url_expires_in: nil, output_format: nil, max_width: nil, max_height: nil, timeout: nil, cancel: nil)
       Validation.invalid('passthrough must be a boolean.') unless passthrough.nil? || passthrough.equal?(true) || passthrough.equal?(false)
       path = '/api/upload' + (passthrough.nil? ? '' : "?passthrough=#{passthrough}")
       fields = {}
       fields['visibility'] = Validation.enum(visibility, %w[public private], 'visibility') unless visibility.nil?
       fields['kmp-quality'] = Validation.enum(quality, %w[480p 720p 1080p 4k], 'quality') unless quality.nil?
       fields['data'] = JSON.generate(Validation.customer_data(data)) unless data.nil?
+      fields['output_format'] = Validation.enum(output_format, %w[webp avif both], 'output_format') unless output_format.nil?
+      {'max_width' => max_width, 'max_height' => max_height}.each do |name, pixels|
+        fields[name] = Validation.positive(pixels, name, 2_147_483_647).to_s unless pixels.nil?
+      end
       unless private_url_expires_in.nil?
         ttl(private_url_expires_in)
         fields['private_url_expires_in'] = private_url_expires_in.to_s

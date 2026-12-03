@@ -34,6 +34,10 @@ Upload methods wait for the file transfer and acceptance. Image optimization run
 
 An active public image with a confirmed AVIF rendition includes its `cdn_url_avif` and separate `avif_size`. Reused receipts, status and lists carry these fields when available. Non-image results omit both. Compare each rendition's byte count with `original_size` when displaying its savings. Go and Java expose the new metrics through their rendition-aware methods.
 
+For optimized still images, clients can send `output_format` (`webp`, `avif`, or `both`) and either positive pixel bound (`max_width`, `max_height`) before the file part. The server enforces plan limits and fits dimensions proportionally without enlargement. Omitted options use server defaults.
+
+The optional `original_available` and `original_url` describe retained original availability and public delivery on acceptance, status and list responses. Only a private upload receipt may carry `original_private_url` and its expiry. Use signing variant `original` for a fresh link to a retained private source, independent of optimization status. The existing primary and AVIF readiness rules apply independently.
+
 A status response that says `processed` but omits the public delivery URL or denies private URL generation is an invalid response. Readiness waiting stops with that error and retains the asset ID; it does not keep polling an inconsistent completed result.
 
 A wait timeout or cancellation retains the asset ID so the application can check later. Stopping the caller's wait does not cancel server processing. A resumed wait checks the existing asset; it does not upload it again. Private links are generated explicitly and can expire independently of the asset.

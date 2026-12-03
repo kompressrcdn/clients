@@ -68,6 +68,9 @@ final class Client
         $fields = [];
         if (array_key_exists('visibility', $options)) $fields['visibility'] = V::choice($options['visibility'], ['public', 'private'], 'visibility');
         if (array_key_exists('quality', $options)) $fields['kmp-quality'] = V::choice($options['quality'], ['480p', '720p', '1080p', '4k'], 'quality');
+        if (array_key_exists('outputFormat', $options)) $fields['output_format'] = V::choice($options['outputFormat'], ['webp', 'avif', 'both'], 'outputFormat');
+        foreach (['maxWidth' => 'max_width', 'maxHeight' => 'max_height'] as $option => $field)
+            if (array_key_exists($option, $options)) $fields[$field] = (string) V::positive($options[$option], $option, 2147483647);
         if (array_key_exists('privateUrlExpiresIn', $options)) {
             $ttl = V::positive($options['privateUrlExpiresIn'], 'privateUrlExpiresIn', 604800);
             if ($ttl < 60) V::invalid('Private URL lifetime must be at least 60 seconds.');
@@ -131,10 +134,12 @@ final class Client
         $id = V::id($id); $ttl = V::positive($options['expiresIn'] ?? 3600, 'expiresIn', 604800);
         if ($ttl < 60) V::invalid('Private URL lifetime must be at least 60 seconds.');
         $body = ['expires_in' => $ttl];
-        if (isset($options['variant'])) $body['variant'] = V::choice($options['variant'], ['webp', 'avif'], 'variant');
-        return $this->transport->request("/api/upload/$id/private-url", 'POST', V::json($body), $options, static function (#[\SensitiveParameter] $value) use ($id): array {
+        if (isset($options['variant'])) $body['variant'] = V::choice($options['variant'], ['webp', 'avif', 'original'], 'variant');
+        return $this->transport->request("/api/upload/$id/private-url", 'POST', V::json($body), $options, static function (#[\SensitiveParameter] $value) use ($id, $body): array {
             $out = V::privateUrl(V::success($value)->data ?? null);
-            if ($out['asset_id'] !== $id) V::response('API returned a different asset ID.'); return $out;
+            if ($out['asset_id'] !== $id) V::response('API returned a different asset ID.');
+            if (($body['variant'] ?? null) === 'original' && $out['variant'] !== 'original') V::response('API returned a different file variant.');
+            return $out;
         }, assetId: $id);
     }
     public function listUploads(#[\SensitiveParameter] array $options = []): array

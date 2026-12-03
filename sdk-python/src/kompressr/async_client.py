@@ -178,7 +178,7 @@ class AsyncKompressrClient:
 
     async def upload_file(self, path: str | os.PathLike[str], *, passthrough: bool | None = None, content_type: str | None = None, visibility: Visibility | None = None,
                           quality: VideoQuality | None = None, data: CustomerData | None = None,
-                          private_url_expires_in: int | None = None, timeout: float | None = None,
+                          private_url_expires_in: int | None = None, output_format: Literal['webp', 'avif', 'both'] | None = None, max_width: int | None = None, max_height: int | None = None, timeout: float | None = None,
                           cancel: CancellationToken | None = None) -> UploadAccepted:
         if not isinstance(path, (str, os.PathLike)) or not str(path).strip():
             invalid('Supply a file path.')
@@ -188,20 +188,20 @@ class AsyncKompressrClient:
             raise FileNotFoundError('Upload path must name a regular file.')
         with file_path.open('rb') as stream:
             return await self.upload_stream(stream, file_path.name, passthrough=passthrough, content_type=content_type, visibility=visibility, quality=quality, data=data,
-                private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel)
+                private_url_expires_in=private_url_expires_in, output_format=output_format, max_width=max_width, max_height=max_height, timeout=timeout, cancel=cancel)
 
     async def upload_bytes(self, content: bytes | bytearray | memoryview, filename: str, *, passthrough: bool | None = None, content_type: str | None = None,
                            visibility: Visibility | None = None, quality: VideoQuality | None = None,
-                           data: CustomerData | None = None, private_url_expires_in: int | None = None,
+                           data: CustomerData | None = None, private_url_expires_in: int | None = None, output_format: Literal['webp', 'avif', 'both'] | None = None, max_width: int | None = None, max_height: int | None = None,
                            timeout: float | None = None, cancel: CancellationToken | None = None) -> UploadAccepted:
         if not isinstance(content, (bytes, bytearray, memoryview)):
             invalid('content must be bytes, bytearray or memoryview.')
         return await self.upload_stream(io.BytesIO(bytes(content)), filename, passthrough=passthrough, content_type=content_type, visibility=visibility, quality=quality,
-            data=data, private_url_expires_in=private_url_expires_in, timeout=timeout, cancel=cancel)
+            data=data, private_url_expires_in=private_url_expires_in, output_format=output_format, max_width=max_width, max_height=max_height, timeout=timeout, cancel=cancel)
 
     async def upload_stream(self, stream: BinaryIO, filename: str, *, passthrough: bool | None = None, content_type: str | None = None, visibility: Visibility | None = None,
                             quality: VideoQuality | None = None, data: CustomerData | None = None,
-                            private_url_expires_in: int | None = None, timeout: float | None = None,
+                            private_url_expires_in: int | None = None, output_format: Literal['webp', 'avif', 'both'] | None = None, max_width: int | None = None, max_height: int | None = None, timeout: float | None = None,
                             cancel: CancellationToken | None = None) -> UploadAccepted:
         if passthrough is not None and type(passthrough) is not bool:
             invalid('passthrough must be a boolean.')
@@ -223,6 +223,12 @@ class AsyncKompressrClient:
             fields['visibility'] = v.enum_input(visibility, ('public', 'private'), 'visibility')
         if quality is not None:
             fields['kmp-quality'] = v.enum_input(quality, ('480p', '720p', '1080p', '4k'), 'quality')
+        if output_format is not None:
+            fields['output_format'] = v.enum_input(output_format, ('webp', 'avif', 'both'), 'output_format')
+        if max_width is not None:
+            fields['max_width'] = str(v.positive(max_width, 'max_width', 2147483647))
+        if max_height is not None:
+            fields['max_height'] = str(v.positive(max_height, 'max_height', 2147483647))
         if private_url_expires_in is not None:
             ttl = v.positive(private_url_expires_in, 'private_url_expires_in', 604800)
             if ttl < 60:
@@ -292,7 +298,7 @@ class AsyncKompressrClient:
             raise KompressrCancelledError(code='WAIT_CANCELLED', asset_id=asset_id) from None
 
     async def generate_private_url(self, asset_id: int, *, expires_in: int = 3600,
-                                   variant: Literal['webp', 'avif'] | None = None, timeout: float | None = None,
+                                   variant: Literal['webp', 'avif', 'original'] | None = None, timeout: float | None = None,
                                    cancel: CancellationToken | None = None) -> PrivateUrl:
         v.positive(asset_id, 'asset_id')
         v.positive(expires_in, 'expires_in', 604800)
@@ -300,12 +306,14 @@ class AsyncKompressrClient:
             invalid('Private URL lifetime must be at least 60 seconds.')
         body: dict[str, Any] = {'expires_in': expires_in}
         if variant is not None:
-            v.enum_input(variant, ('webp', 'avif'), 'variant')
+            v.enum_input(variant, ('webp', 'avif', 'original'), 'variant')
             body['variant'] = variant
         def parse(value: Any) -> PrivateUrl:
             result = v.private_url(v.data(value))
             if result['asset_id'] != asset_id:
                 invalid_response('API returned a different asset ID.')
+            if variant == 'original' and result['variant'] != 'original':
+                invalid_response('API returned a different file variant.')
             return result
         return await self._transport.request(f'/api/upload/{asset_id}/private-url', method='POST',
             body=body, parse=parse, asset_id=asset_id, timeout=timeout, cancel=cancel)

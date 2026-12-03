@@ -55,6 +55,39 @@ class ClientTest {
     @Test void existingUploadRecordsKeepTheirDeconstructionArity() {
         assertEquals(18, Models.UploadAccepted.class.getRecordComponents().length);
         assertEquals(24, Models.UploadAsset.class.getRecordComponents().length);
+        assertEquals(5, Models.UploadReceipt.class.getRecordComponents().length);
+        assertEquals(2, Models.UploadStatus.class.getRecordComponents().length);
+    }
+    @Test void imageOptionsPrecedeTheFileAndRetainedOriginalIsSeparateFromReadiness() throws Exception {
+        var multipart = new ArrayList<String>();
+        String source = "https://cdn.example/source.png";
+        serve(x -> {
+            if (x.getRequestMethod().equals("POST")) {
+                multipart.add(new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                send(x, 200, envelope(accepted().put("original_available", true).put("original_url", source)));
+            } else {
+                send(x, 200, envelope(processed().put("original_available", true).put("original_url", source)));
+            }
+        });
+        try (var files = client()) {
+            var receipt = files.uploadBytesWithOriginal(new byte[]{1}, "source.png", Options.Upload.DEFAULT,
+                    new Options.ImageOutput("both", 320, 180), null, Options.Request.DEFAULT);
+            assertEquals("processing", receipt.result().upload().status());
+            assertEquals(Boolean.TRUE, receipt.original().available());
+            assertEquals(source, receipt.original().url());
+            String body = multipart.get(0);
+            int filePart = body.indexOf("name=\"file\"");
+            assertTrue(filePart >= 0);
+            assertTrue(body.substring(0, filePart).contains("name=\"output_format\""));
+            assertTrue(body.substring(0, filePart).contains("\r\n\r\nboth\r\n"));
+            assertTrue(body.substring(0, filePart).contains("name=\"max_width\""));
+            assertTrue(body.substring(0, filePart).contains("\r\n\r\n320\r\n"));
+            assertTrue(body.substring(0, filePart).contains("name=\"max_height\""));
+            assertTrue(body.substring(0, filePart).contains("\r\n\r\n180\r\n"));
+            var status = files.waitUntilReadyWithOriginal(receipt.result().upload().id(), Options.Wait.DEFAULT);
+            assertEquals("processed", status.result().asset().status());
+            assertEquals(source, status.original().url());
+        }
     }
     @ParameterizedTest @ValueSource(strings = {"image with AVIF", "image without AVIF", "video"})
     void uploadReceiptsAndStatusKeepAvailableMetrics(String scenario) throws Exception {
@@ -206,7 +239,7 @@ class ClientTest {
         try (var client = client()) {
             assertEquals("avif", client.generatePrivateUrl(42).variant());
             assertFalse(requests.remove().has("variant"));
-            for (String format : List.of("webp", "avif")) {
+            for (String format : List.of("webp", "avif", "original")) {
                 assertEquals(format, client.generatePrivateUrl(42, new Options.Signing(null, format)).variant());
                 assertEquals(format, requests.remove().get("variant").asText());
             }

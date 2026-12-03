@@ -135,7 +135,7 @@ module Kompressr
       bad('Invalid customer metadata response.')
     end
     def urls(value)
-      %w[cdn_url cdn_url_avif private_url].each do |name|
+      %w[cdn_url cdn_url_avif private_url original_url original_private_url].each do |name|
         next unless value.key?(name)
         url = string(value[name])
         uri = URI.parse(url)
@@ -161,7 +161,7 @@ module Kompressr
 
     def upload(value, accepted: false)
       v = record(value)
-      result = select(v, %w[status visibility deletion_status original_name original_size asset_type deletion_requested_at external_id created_at input_format output_format private_url_expires_at cdn_url cdn_url_avif private_url data options quality warning])
+      result = select(v, %w[status visibility deletion_status original_name original_size asset_type deletion_requested_at external_id created_at input_format output_format private_url_expires_at cdn_url cdn_url_avif private_url original_url original_private_url original_private_url_expires_at data options quality warning])
       result['id'] = id(v[accepted ? 'asset_id' : 'id'])
       member(v['status'], PROCESSING)
       member(v['visibility'], %w[public private])
@@ -170,10 +170,20 @@ module Kompressr
       string(v['original_name']) if accepted
       string(v['asset_type'])
       result['passthrough'] = boolean(v['passthrough']) if v.key?('passthrough')
+      result['original_available'] = boolean(v['original_available']) if v.key?('original_available')
+      original_public = v.key?('original_url')
+      original_private = v.key?('original_private_url')
+      if original_private || v.key?('original_private_url_expires_at')
+        bad unless accepted && v['visibility'] == 'private' && original_private
+        string(v['original_private_url_expires_at'])
+      end
+      if v['original_available'] == true || original_public || original_private
+        bad if v['deletion_status'] != 'active' || v['passthrough'] == true || (original_public && v['visibility'] != 'public')
+      end
       optional_strings(v, %w[original_name deletion_requested_at external_id created_at input_format output_format private_url_expires_at warning])
       urls(v)
       bad('Private asset response contains a public URL.') if v['visibility'] == 'private' && %w[cdn_url cdn_url_avif].any? { |name| v.key?(name) }
-      bad('Deleted asset response contains a delivery URL.') if v['deletion_status'] != 'active' && %w[cdn_url cdn_url_avif private_url].any? { |name| v.key?(name) }
+      bad('Deleted asset response contains a delivery URL.') if v['deletion_status'] != 'active' && %w[cdn_url cdn_url_avif private_url original_url original_private_url].any? { |name| v.key?(name) }
       result['data'] = metadata_response(v['data']) if v.key?('data')
       bad if v.key?('options') && record(v['options']).values.any? { |item| !item.instance_of?(String) }
       member(v['quality'], %w[480p 720p 1080p 4k]) if v.key?('quality')
@@ -194,7 +204,7 @@ module Kompressr
     def private_url(value)
       v = record(value)
       id(v['asset_id'])
-      member(v['variant'], %w[webp avif])
+      member(v['variant'], %w[webp avif original])
       urls(v)
       string(v['private_url'])
       string(v['expires_at'])

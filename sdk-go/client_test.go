@@ -43,6 +43,16 @@ func TestUploadReceiptsAndStatusKeepAvailableMetrics(t *testing.T) {
 					data = acceptedFixture()
 				}
 				data["asset_type"] = fixture.kind
+				data["original_available"] = true
+				data["original_url"] = "https://cdn.example/o/source"
+				if r.Method == http.MethodPost && fixture.kind == "image" {
+					if err := r.ParseMultipartForm(1 << 20); err != nil {
+						t.Error(err)
+					}
+					if r.FormValue("output_format") != "both" || r.FormValue("max_width") != "640" {
+						t.Error(r.Form)
+					}
+				}
 				if r.Method != http.MethodPost || uploads.Add(1) > 1 {
 					data["status"] = "processed"
 					data["kompressd_size"] = 512
@@ -59,14 +69,21 @@ func TestUploadReceiptsAndStatusKeepAvailableMetrics(t *testing.T) {
 				}
 				respond(w, envelope(data))
 			})
+			options := UploadOptions{}
+			if fixture.kind == "image" {
+				options.OutputFormat, options.MaxWidth = "both", 640
+			}
 			upload := func() UploadReceipt {
-				result, err := c.UploadBytesWithRenditions(background, []byte("fixture"), "upload.bin", UploadOptions{}, "")
+				result, err := c.UploadBytesWithRenditions(background, []byte("fixture"), "upload.bin", options, "")
 				if err != nil {
 					t.Fatal(err)
 				}
 				return result
 			}
 			fresh := upload()
+			if fresh.OriginalAvailable == nil || !*fresh.OriginalAvailable || fresh.OriginalURL != "https://cdn.example/o/source" {
+				t.Fatalf("missing original fields: %+v", fresh)
+			}
 			if fresh.Status != "processing" || fresh.KompressdSize != nil || fresh.SavingsPercent != nil ||
 				fresh.OutputFormat != "" || fresh.AVIFSize != nil || fresh.CDNURLAVIF != "" {
 				t.Fatalf("unexpected fresh receipt: %+v", fresh)
@@ -74,6 +91,9 @@ func TestUploadReceiptsAndStatusKeepAvailableMetrics(t *testing.T) {
 			ready, err := c.WaitUntilReadyWithRenditions(background, fresh.ID, WaitOptions{})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if ready.OriginalURL != fresh.OriginalURL || ready.OriginalAvailable == nil || !*ready.OriginalAvailable {
+				t.Fatalf("missing original status fields: %+v", ready)
 			}
 			if ready.KompressdSize != 512 || ready.SavingsPercent != 50 || ready.OutputFormat != fixture.format {
 				t.Fatalf("unexpected status metrics: %+v", ready)
@@ -296,7 +316,7 @@ func TestPrivateFileLifecycle(t *testing.T) {
 	}
 }
 func TestSigningSelectsOnlyExplicitVariants(t *testing.T) {
-	for _, variant := range []string{"", "webp", "avif"} {
+	for _, variant := range []string{"", "webp", "avif", "original"} {
 		c := files(t, func(w http.ResponseWriter, r *http.Request) {
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

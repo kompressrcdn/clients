@@ -65,7 +65,7 @@ UploadAsset = UploadAccepted with optional original_name, plus {
   can_generate_private_url: bool, created_at?: string,
   input_format?: string, output_format?: string
 }
-PrivateUrl = {asset_id:int, variant:webp|avif, private_url:string,
+PrivateUrl = {asset_id:int, variant:webp|avif|original, private_url:string,
               expires_at:string, expires_in:int}
 Page = {data: list<row>, page:int, limit:int, total:int}
 AssetState = {id:int, project_id:string, kind:int, source:upload|origin,
@@ -121,3 +121,9 @@ The SDK puts the optional boolean in the URL query, before dispatch; it is never
 If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
 
 Set the optional `contentType` upload option to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.
+
+## Image output and retained originals
+
+Use `outputFormat`, `maxWidth`, and `maxHeight` on optimized still images. The server defaults to WebP at the plan bounds. Supply one or both positive pixel limits to fit the image proportionally without cropping or enlargement. AVIF and `both` require plan access. Processing is ready once the requested outputs finish.
+
+Upload receipts, status and list items use the wire field names below. When original delivery is enabled, `original_available` indicates that the source of an optimized upload was stored. A public upload can include `original_url` in its receipt, status and list entry. A private upload receipt can include `original_private_url` and `original_private_url_expires_at`. Private status and list entries report availability without a signed source link. Use `generatePrivateUrl($id, ['variant' => 'original'])` to refresh a private original link, including while optimization is pending or after it fails. Keep private links out of logs. Passthrough already serves its original bytes through the primary link. The readiness helpers continue to track the requested optimized output.

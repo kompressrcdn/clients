@@ -63,6 +63,9 @@ describe('SDK contract and normal follow-up actions', () => {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks); receivedBytes = body.length;
       const parsed = await new Request('http://fixture', { method: 'POST', headers: { 'Content-Type': request.headers['content-type']! }, body }).formData();
+      expect(parsed.get('output_format')).toBe('both');
+      expect(parsed.get('max_width')).toBe('640');
+      expect(parsed.get('max_height')).toBe('480');
       order = [...parsed.keys()]; quality = parsed.get('kmp-quality'); visibility = parsed.get('visibility'); filename = (parsed.get('file') as File).name;
       response.end(JSON.stringify({ success: true, data: accepted }));
     });
@@ -74,9 +77,9 @@ describe('SDK contract and normal follow-up actions', () => {
     const directory = await mkdtemp(join(tmpdir(), 'sdk-file-')); resources.push(() => rm(directory, { recursive: true, force: true }));
     const path = join(directory, 'output.png'); await writeFile(path, Buffer.alloc(4 * 1024 * 1024));
     const files = new KompressrClient({ apiKey: 'fixture-key', apiBaseUrl: apiOrigin, uploadBaseUrl: uploadOrigin });
-    const response = await files.uploadFile(path, { visibility: 'public', quality: '1080p', data: { external_id: 'image-123' } });
+    const response = await files.uploadFile(path, { visibility: 'public', quality: '1080p', outputFormat: 'both', maxWidth: 640, maxHeight: 480, data: { external_id: 'image-123' } });
     expect(response.id).toBe(42); expect(response.status).toBe('processing');
-    expect(order).toEqual(['visibility', 'kmp-quality', 'data', 'file']); expect(quality).toBe('1080p'); expect(visibility).toBe('public'); expect(filename).toBe('output.png');
+    expect(order).toEqual(['visibility', 'kmp-quality', 'output_format', 'max_width', 'max_height', 'data', 'file']); expect(quality).toBe('1080p'); expect(visibility).toBe('public'); expect(filename).toBe('output.png');
     expect(receivedBytes).toBeGreaterThan(4 * 1024 * 1024);
     const ready = await files.waitUntilReady(response.id, { pollIntervalMs: 1, timeoutMs: 2000 });
     expect(ready.cdn_url).toBe('https://cdn.example/ready.webp'); expect(polls).toBe(2);
@@ -92,6 +95,21 @@ describe('SDK contract and normal follow-up actions', () => {
     const signed = await files.generatePrivateUrl(first.id); expect(signed.private_url).toContain('/fresh');
     expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({ expires_in: 3600 });
     expect(fetch.mock.calls[2][0]).toBe('https://kompressr.com/api/upload/42/private-url');
+  });
+  it('exposes an original while private optimization is pending and signs it explicitly', async () => {
+    const original = 'https://cdn.example/p/originals/42?s=fixture';
+    const expiry = '2030-01-01T00:00:00Z';
+    const data = { ...accepted, visibility: 'private', cdn_url: undefined, original_available: true,
+      original_private_url: original, original_private_url_expires_at: expiry };
+    const signed = { asset_id: 42, variant: 'original', private_url: original, expires_at: expiry, expires_in: 3600 };
+    const fetch = vi.fn<Fetch>().mockResolvedValueOnce(envelope(data)).mockResolvedValueOnce(envelope(signed))
+      .mockResolvedValueOnce(envelope({ ...signed, variant: 'webp' }));
+    const files = client(fetch);
+    const receipt = await files.uploadBytes(Buffer.from('fixture'), 'source.png', { visibility: 'private' });
+    expect(receipt).toMatchObject({ status: 'processing', original_available: true, original_private_url: original });
+    expect(await files.generatePrivateUrl(receipt.id, { variant: 'original' })).toEqual(signed);
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ expires_in: 3600, variant: 'original' });
+    await expect(files.generatePrivateUrl(receipt.id, { variant: 'original' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
   it('pages through upload-only results and encodes identity/metadata/deletion/status filters', async () => {
     const fetch = vi.fn<Fetch>().mockResolvedValueOnce(json({ success: true, data: [status], page: 1, limit: 1, total: 2 }))

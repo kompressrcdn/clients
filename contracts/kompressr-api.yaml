@@ -271,7 +271,7 @@ paths:
           description: Production upload bodies
       summary: Upload an asset
       operationId: uploadAsset
-      description: Put all multipart options before the file part; fields after the file are not read. Normal upload acceptance is not readiness; passthrough succeeds with processed status and passthrough true; save the asset ID and check status before sharing the current processed URL. You can reupload immediately after deletion. The new asset has a new ID and can reuse the same URL. A pending deletion alone does not prevent reupload. Normal permissions, plan limits, and service availability still apply.
+      description: Put all multipart options before the file part. Optimized image uploads return 400 if any part follows the file. Normal upload acceptance is not readiness; passthrough succeeds with processed status and passthrough true; save the asset ID and check status before sharing the current processed URL. You can reupload immediately after deletion. The new asset has a new ID and can reuse the same URL. A pending deletion alone does not prevent reupload. Normal permissions, plan limits, and service availability still apply.
       security:
         - bearerAuth: []
       parameters:
@@ -285,6 +285,10 @@ paths:
             with default limits of 250, 500, 1024 and 2048 MiB per file respectively.
             One MiB is 1048576 bytes. Your account may have custom limits.
             Any file type is supported, including empty files. File contents are stored without inspection.
+            Delivery URLs use the lowercase final extension (1–32 ASCII letters or digits) before
+            the first "?" or "#" in the filename. For example, report.pdf?draft gets a .pdf URL.
+            If the filename has no extension matching that rule, the URL ends in .bin. Identical bytes in the same project, identity
+            and visibility reuse the first upload's asset and extension.
             Scoped keys restricted by allowed_asset_types require File type 11.
             Send this query parameter once with the literal value true or false. Repeated parameters,
             other values and multipart passthrough fields return 400. Optimization options are ignored.
@@ -313,6 +317,19 @@ paths:
                   type: string
                   description: JSON object with up to 5 scalar fields; encoded JSON at most 4096 UTF-8 bytes, trimmed keys at most 64 bytes and string values at most 512 bytes. Send before the file part.
                   example: '{"external_id":"asset_123","owner_id":"user_456"}'
+                output_format:
+                  type: string
+                  enum: [webp, avif, both]
+                  default: webp
+                  description: Optimized still images only. AVIF and both require Pro or above. Both files must finish before the asset is ready. GIFs pass through without image options.
+                max_width:
+                  type: integer
+                  minimum: 1
+                  description: Maximum output width in pixels. Defaults to your plan width. Send before the file.
+                max_height:
+                  type: integer
+                  minimum: 1
+                  description: Maximum output height in pixels. Defaults to your plan height. The image fits both bounds proportionally, without cropping or enlargement. Values above your plan limits return 400.
                 kmp-quality:
                   type: string
                   enum: [480p, 720p, 1080p, 4k]
@@ -343,7 +360,7 @@ paths:
                       asset_type: file
                       original_name: archive.zip
                       original_size: 2048
-                      cdn_url: https://cdn.kompressr.com/660e8400-e29b-41d4-a716-446655440001/files/hash.bin
+                      cdn_url: https://cdn.kompressr.com/660e8400-e29b-41d4-a716-446655440001/files/hash.zip
                       data: {external_id: export_123}
                       external_id: export_123
                 emptyPrivateFile:
@@ -426,9 +443,8 @@ paths:
                   default: 3600
                 variant:
                   type: string
-                  enum: [webp, avif]
-                  default: webp
-                  description: Variant to sign. Omit for original File bytes. The legacy default webp selects the primary object for every type, including File. Use avif only when the private image asset has an AVIF variant. Private File signatures authorize GET and range requests. Private HEAD returns 404.
+                  enum: [webp, avif, original]
+                  description: Variant to sign. Omit to sign the primary object, including an AVIF-only upload or original File bytes. A WebP-only or AVIF-only image supports only its own format. Use original for the retained source of an optimized upload, even before optimization finishes. Passthrough File signatures authorize GET and range requests and return 404 for HEAD.
       responses:
         "200":
           description: Private URL generated.
@@ -446,7 +462,7 @@ paths:
                         type: integer
                       variant:
                         type: string
-                        enum: [webp, avif]
+                        enum: [webp, avif, original]
                       private_url:
                         type: string
                         format: uri
@@ -1169,7 +1185,7 @@ components:
             cdn_url_avif:
               type: string
               format: uri
-              description: Public AVIF URL for an active public image with a confirmed stored rendition.
+              description: Public URL of a confirmed secondary AVIF. An AVIF-only upload returns its primary URL in cdn_url.
             avif_size:
               type: integer
               minimum: 1
@@ -1196,6 +1212,20 @@ components:
               $ref: "#/components/schemas/CustomerData"
             external_id:
               type: string
+            original_available:
+              type: boolean
+              description: The retained source of an optimized upload is available independently of optimization status.
+            original_url:
+              type: string
+              format: uri
+              description: Shareable CDN download link for the retained source of a public optimized upload.
+            original_private_url:
+              type: string
+              format: uri
+              description: Expiring download link for the retained source of a private optimized upload.
+            original_private_url_expires_at:
+              type: string
+              format: date-time
             original_name:
               type: string
             original_size:
@@ -1239,11 +1269,18 @@ components:
         cdn_url_avif:
           type: string
           format: uri
-          description: Public AVIF URL for an active public image with a confirmed stored rendition.
+          description: Public URL of a confirmed secondary AVIF. An AVIF-only upload returns its primary URL in cdn_url.
         avif_size:
           type: integer
           minimum: 1
           description: Size in bytes of the confirmed rendition at cdn_url_avif.
+        original_available:
+          type: boolean
+          description: The retained source of an optimized upload is available. For private files, request variant original from the private URL endpoint.
+        original_url:
+          type: string
+          format: uri
+          description: Shareable CDN download link for the retained source of a public optimized upload.
         original_name:
           type: string
           description: Optional upload filename. Existing records may omit empty or unavailable names.

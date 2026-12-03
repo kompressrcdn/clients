@@ -23,6 +23,9 @@ public sealed class UploadOptions : RequestOptions
     public string? Quality { get; init; }
     public IReadOnlyDictionary<string, object?>? Data { get; init; }
     public int? PrivateUrlExpiresIn { get; init; }
+    public string? OutputFormat { get; init; }
+    public int? MaxWidth { get; init; }
+    public int? MaxHeight { get; init; }
 }
 public sealed class WaitOptions : RequestOptions
 {

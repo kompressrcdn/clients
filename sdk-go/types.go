@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const Version = "0.3.0"
+const Version = "0.4.0"
 const ProductionAPIURL = "https://kompressr.com"
 const ProductionUploadURL = "https://uploads.kompressr.com"
 const MaxAssetID int64 = 9007199254740991
@@ -77,6 +77,9 @@ type UploadOptions struct {
 	Quality             string
 	Data                CustomerData
 	PrivateURLExpiresIn int
+	OutputFormat        string
+	MaxWidth            int
+	MaxHeight           int
 }
 type WaitOptions struct {
 	Timeout      time.Duration
@@ -145,19 +148,25 @@ type UploadAsset struct {
 	CreatedAt             string  `json:"created_at,omitempty"`
 }
 
-// UploadReceipt includes the optional rendition metrics on a reused upload.
+// UploadReceipt includes the retained original link and optional rendition metrics.
 type UploadReceipt struct {
 	UploadAccepted
-	KompressdSize  *int64   `json:"kompressd_size,omitempty"`
-	SavingsPercent *float64 `json:"savings_percent,omitempty"`
-	OutputFormat   string   `json:"output_format,omitempty"`
-	AVIFSize       *int64   `json:"avif_size,omitempty"`
+	OriginalAvailable           *bool    `json:"original_available,omitempty"`
+	OriginalURL                 string   `json:"original_url,omitempty"`
+	OriginalPrivateURL          string   `json:"original_private_url,omitempty"`
+	OriginalPrivateURLExpiresAt string   `json:"original_private_url_expires_at,omitempty"`
+	KompressdSize               *int64   `json:"kompressd_size,omitempty"`
+	SavingsPercent              *float64 `json:"savings_percent,omitempty"`
+	OutputFormat                string   `json:"output_format,omitempty"`
+	AVIFSize                    *int64   `json:"avif_size,omitempty"`
 }
 
-// UploadStatus includes the size of the optional public AVIF rendition.
+// UploadStatus includes original availability and the size of the optional public AVIF rendition.
 type UploadStatus struct {
 	UploadAsset
-	AVIFSize *int64 `json:"avif_size,omitempty"`
+	OriginalAvailable *bool  `json:"original_available,omitempty"`
+	OriginalURL       string `json:"original_url,omitempty"`
+	AVIFSize          *int64 `json:"avif_size,omitempty"`
 }
 
 type PrivateURL struct {

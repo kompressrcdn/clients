@@ -20,6 +20,8 @@ class UploadAccepted(TypedDict):
     visibility: Visibility
     original_name: str
     original_size: int
+    original_available: NotRequired[bool]
+    original_url: NotRequired[str]
     asset_type: str
     deletion_requested_at: NotRequired[str]
     cdn_url: NotRequired[str]
@@ -36,6 +38,9 @@ class UploadAccepted(TypedDict):
     quality: NotRequired[VideoQuality]
     warning: NotRequired[str]
 
+    original_private_url: NotRequired[str]
+    original_private_url_expires_at: NotRequired[str]
+
 
 class UploadAsset(TypedDict):
     passthrough: NotRequired[bool]
@@ -44,6 +49,8 @@ class UploadAsset(TypedDict):
     deletion_status: DeletionStatus
     visibility: Visibility
     original_size: int
+    original_available: NotRequired[bool]
+    original_url: NotRequired[str]
     asset_type: str
     kompressd_size: int
     savings_percent: float
@@ -66,7 +73,7 @@ class UploadAsset(TypedDict):
 
 class PrivateUrl(TypedDict):
     asset_id: int
-    variant: Literal['webp', 'avif']
+    variant: Literal['webp', 'avif', 'original']
     private_url: str
     expires_at: str
     expires_in: int

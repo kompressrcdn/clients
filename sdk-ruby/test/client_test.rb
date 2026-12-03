@@ -187,7 +187,7 @@ class ClientTest < Minitest::Test
     c = client(s)
     assert_equal 'private', c.wait_until_ready(41)['visibility']
     assert_equal 1, s.requests.size
-    [nil, 'avif', 'webp'].each do |variant|
+    [nil, 'avif', 'webp', 'original'].each do |variant|
       options = variant.nil? ? {} : { variant: variant }
       assert_equal variant || 'avif', c.generate_private_url(41, expires_in: 60, **options)['variant']
       assert_equal({ 'expires_in' => 60 }.merge(options.transform_keys(&:to_s)), JSON.parse(s.requests.last[:body]))

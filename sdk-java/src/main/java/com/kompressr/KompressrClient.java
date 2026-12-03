@@ -54,10 +54,14 @@ public final class KompressrClient implements AutoCloseable {
         return uploadFileWithRenditions(path, Options.Upload.DEFAULT, null, Options.Request.DEFAULT);
     }
     public UploadReceipt uploadFileWithRenditions(Path path, Options.Upload options, String contentType, Options.Request request) throws IOException {
+        return uploadFileWithOriginal(path, options, null, contentType, request).result();
+    }
+    public WithOriginal<UploadReceipt> uploadFileWithOriginal(Path path, Options.Upload options, Options.ImageOutput imageOutput,
+            String contentType, Options.Request request) throws IOException {
         Validation.require(path != null && path.getFileName() != null, "Supply a file path.");
         if (!Files.isRegularFile(path) || !Files.isReadable(path)) throw new IOException("Upload file is not a readable regular file.");
         String name = path.getFileName().toString();
-        var multipart = multipart(name, options);
+        var multipart = multipart(name, options, imageOutput);
         multipart.addBinaryBody("file", path.toFile(), uploadContentType(name, contentType), filename(name));
         return upload(multipart.build(), options, request);
     }
@@ -73,17 +77,21 @@ public final class KompressrClient implements AutoCloseable {
         return uploadBytesWithRenditions(bytes, filename, Options.Upload.DEFAULT, null, Options.Request.DEFAULT);
     }
     public UploadReceipt uploadBytesWithRenditions(byte[] bytes, String filename, Options.Upload options, String contentType, Options.Request request) {
+        return uploadBytesWithOriginal(bytes, filename, options, null, contentType, request).result();
+    }
+    public WithOriginal<UploadReceipt> uploadBytesWithOriginal(byte[] bytes, String filename, Options.Upload options,
+            Options.ImageOutput imageOutput, String contentType, Options.Request request) {
         Validation.require(bytes != null, "Supply upload bytes.");
-        var multipart = multipart(filename, options);
+        var multipart = multipart(filename, options, imageOutput);
         multipart.addBinaryBody("file", bytes.clone(), uploadContentType(filename, contentType), filename(filename));
         return upload(multipart.build(), options, request);
     }
-    private UploadReceipt upload(HttpEntity body, Options.Upload options, Options.Request request) {
+    private WithOriginal<UploadReceipt> upload(HttpEntity body, Options.Upload options, Options.Request request) {
         Boolean passthrough = options == null ? null : options.passthrough();
         String path = "/api/upload" + (passthrough == null ? "" : "?passthrough=" + passthrough);
         return transport.request("POST", path, body, request, true, null, true, root -> {
             var receipt = Validation.accepted(root);
-            var result = receipt.upload();
+            var result = receipt.result().upload();
             if (Boolean.TRUE.equals(passthrough)) {
                 Validation.shape(Boolean.TRUE.equals(result.passthrough()) && "file".equals(result.assetType()) && "processed".equals(result.status()));
             } else {
@@ -116,11 +124,15 @@ public final class KompressrClient implements AutoCloseable {
         String name = value.substring(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1);
         Validation.require(!name.isBlank(), "Supply a filename."); return name;
     }
-    private static MultipartEntityBuilder multipart(String filename, Options.Upload supplied) {
+    private static MultipartEntityBuilder multipart(String filename, Options.Upload supplied, Options.ImageOutput imageOutput) {
         filename(filename); Options.Upload o = supplied == null ? Options.Upload.DEFAULT : supplied;
+        var image = imageOutput == null ? Options.ImageOutput.DEFAULT : imageOutput;
         var builder = MultipartEntityBuilder.create().setCharset(StandardCharsets.UTF_8);
         if (o.visibility() != null) builder.addTextBody("visibility", Validation.choice(o.visibility(), "public", "private"), ContentType.TEXT_PLAIN.withCharset(StandardCharsets.UTF_8));
         if (o.quality() != null) builder.addTextBody("kmp-quality", Validation.choice(o.quality(), "480p", "720p", "1080p", "4k"), ContentType.TEXT_PLAIN);
+        if (image.format() != null) builder.addTextBody("output_format", Validation.choice(image.format(), "webp", "avif", "both"), ContentType.TEXT_PLAIN);
+        if (image.maxWidth() != null) builder.addTextBody("max_width", String.valueOf(Validation.positive(image.maxWidth(), 1, Integer.MAX_VALUE)), ContentType.TEXT_PLAIN);
+        if (image.maxHeight() != null) builder.addTextBody("max_height", String.valueOf(Validation.positive(image.maxHeight(), 1, Integer.MAX_VALUE)), ContentType.TEXT_PLAIN);
         if (o.privateUrlExpiresIn() != null) builder.addTextBody("private_url_expires_in", String.valueOf(ttl(o.privateUrlExpiresIn())), ContentType.TEXT_PLAIN);
         if (o.data() != null) builder.addTextBody("data", new String(Validation.json(Validation.metadata(o.data(), 4096)), StandardCharsets.UTF_8), ContentType.TEXT_PLAIN.withCharset(StandardCharsets.UTF_8));
         return builder;
@@ -132,9 +144,14 @@ public final class KompressrClient implements AutoCloseable {
     }
     public UploadStatus getUploadStatusWithRenditions(long id) { return getUploadStatusWithRenditions(id, Options.Request.DEFAULT); }
     public UploadStatus getUploadStatusWithRenditions(long id, Options.Request request) {
+        return getUploadStatusWithOriginal(id, request).result();
+    }
+    public WithOriginal<UploadStatus> getUploadStatusWithOriginal(long id, Options.Request request) {
         Validation.id(id);
         return transport.request("GET", "/api/upload/" + id + "/status", null, request, false, null, false, root -> {
-            var result = Validation.uploadStatus(Validation.data(root)); Validation.shape(result.asset().id() == id); return result;
+            var result = Validation.uploadStatusWithOriginal(Validation.data(root));
+            Validation.shape(result.result().asset().id() == id);
+            return result;
         });
     }
     public UploadAsset waitUntilReady(long id) { return waitUntilReady(id, Options.Wait.DEFAULT); }
@@ -143,6 +160,9 @@ public final class KompressrClient implements AutoCloseable {
     }
     public UploadStatus waitUntilReadyWithRenditions(long id) { return waitUntilReadyWithRenditions(id, Options.Wait.DEFAULT); }
     public UploadStatus waitUntilReadyWithRenditions(long id, Options.Wait supplied) {
+        return waitUntilReadyWithOriginal(id, supplied).result();
+    }
+    public WithOriginal<UploadStatus> waitUntilReadyWithOriginal(long id, Options.Wait supplied) {
         Validation.id(id); Options.Wait options = supplied == null ? Options.Wait.DEFAULT : supplied;
         long timeout = Validation.millis(options.timeout(), 120_000, Integer.MAX_VALUE);
         long interval = Validation.millis(options.pollInterval(), 2000, 30_000);
@@ -153,8 +173,8 @@ public final class KompressrClient implements AutoCloseable {
                 if (Transport.cancelled(request)) throw Transport.stopped(true, null, id, false);
                 long remaining = (deadline - System.nanoTime()) / 1_000_000;
                 if (remaining <= 0) throw Transport.stopped(false, null, id, false);
-                var status = getUploadStatusWithRenditions(id, new Options.Request(Duration.ofMillis(Math.min(remaining, transport.requestTimeout)), options.cancellation()));
-                var result = status.asset();
+                var status = getUploadStatusWithOriginal(id, new Options.Request(Duration.ofMillis(Math.min(remaining, transport.requestTimeout)), options.cancellation()));
+                var result = status.result().asset();
                 if (System.nanoTime() >= deadline) throw Transport.stopped(false, null, id, false);
                 if (!result.deletionStatus().equals("active")) throw new KompressrException("The asset is being deleted or has been deleted.", "processing", "ASSET_DELETED", null, null, id, false);
                 if (result.status().equals("processed")) {
@@ -177,9 +197,11 @@ public final class KompressrClient implements AutoCloseable {
         Validation.id(id); var options = supplied == null ? Options.Signing.DEFAULT : supplied;
         var body = new LinkedHashMap<String, Object>();
         body.put("expires_in", ttl(options.expiresIn()));
-        if (options.variant() != null) body.put("variant", Validation.choice(options.variant(), "webp", "avif"));
+        if (options.variant() != null) body.put("variant", Validation.choice(options.variant(), "webp", "avif", "original"));
         return transport.request("POST", "/api/upload/" + id + "/private-url", Transport.json(body), request, false, id, false, root -> {
-            var result = Validation.privateUrl(Validation.data(root)); Validation.shape(result.assetId() == id); return result;
+            var result = Validation.privateUrl(Validation.data(root));
+            Validation.shape(result.assetId() == id && (!"original".equals(options.variant()) || "original".equals(result.variant())));
+            return result;
         });
     }
     static LinkedHashMap<String, String> pagination(Integer page, Integer limit) {
@@ -197,6 +219,9 @@ public final class KompressrClient implements AutoCloseable {
     public Page<UploadStatus> listUploadsWithRenditions() { return listUploadsWithRenditions(Options.UploadFilters.DEFAULT, Options.Request.DEFAULT); }
     public Page<UploadStatus> listUploadsWithRenditions(Options.UploadFilters supplied, Options.Request request) {
         return listUploads(supplied, request, Validation::uploadStatus);
+    }
+    public Page<WithOriginal<UploadStatus>> listUploadsWithOriginal(Options.UploadFilters supplied, Options.Request request) {
+        return listUploads(supplied, request, Validation::uploadStatusWithOriginal);
     }
     private <T> Page<T> listUploads(Options.UploadFilters supplied, Options.Request request, Function<JsonNode, T> parse) {
         var o = supplied == null ? Options.UploadFilters.DEFAULT : supplied;
@@ -216,6 +241,9 @@ public final class KompressrClient implements AutoCloseable {
     public Iterable<UploadStatus> iterateUploadsWithRenditions() { return iterateUploadsWithRenditions(Options.UploadFilters.DEFAULT, Options.Request.DEFAULT); }
     public Iterable<UploadStatus> iterateUploadsWithRenditions(Options.UploadFilters supplied, Options.Request request) {
         return iterateUploads(supplied, request, this::listUploadsWithRenditions);
+    }
+    public Iterable<WithOriginal<UploadStatus>> iterateUploadsWithOriginal(Options.UploadFilters supplied, Options.Request request) {
+        return iterateUploads(supplied, request, this::listUploadsWithOriginal);
     }
     private <T> Iterable<T> iterateUploads(Options.UploadFilters supplied, Options.Request request,
             BiFunction<Options.UploadFilters, Options.Request, Page<T>> list) {

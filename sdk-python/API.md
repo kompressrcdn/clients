@@ -43,7 +43,7 @@ Upload keyword arguments: `visibility='public'|'private'` (server default if omi
 
 `wait_until_ready` accepts `timeout=120`, `poll_interval=2` (positive seconds, maximum 30) and `cancel`. A timeout raises `WAIT_TIMEOUT`; cancellation raises `WAIT_CANCELLED`. Both preserve `asset_id`. Failed, unprocessable or unknown processing raises `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. A processed public asset must have a delivery URL; a private one must be eligible to generate a link. Waiting never reuploads or signs automatically. The total wait deadline also bounds any in-flight status request and its retries. An earlier per-request deadline can surface as `REQUEST_TIMEOUT`, still with the saved asset ID.
 
-`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'` (omit to sign the primary), plus request options. The server rejects unprocessed/public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
+`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'|'original'` (omit to sign the primary), plus request options. The server rejects public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
 
 `UploadAccepted` requires `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. The wire `asset_id` is normalized to `id`. Optional fields include delivery URLs, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, `warning`, `deletion_requested_at`.
 
@@ -123,3 +123,9 @@ The SDK puts the optional boolean in the URL query, before dispatch; it is never
 If the receipt contradicts the request, the SDK raises `INVALID_RESPONSE` and preserves any safely recovered asset ID with write uncertainty. Inspect the existing asset before retrying; the SDK never automatically replays the upload. Normal uploads remain compatible with responses that omit the new field.
 
 Set the keyword argument `content_type` on upload methods to override the file part. Use a bare type such as `image/png` or `application/octet-stream`. Without an explicit type, the SDK uses a supplied source type when available, then infers JPEG, PNG, WebP, GIF or AVIF from the filename. Other names fall back to binary. The service controls inline delivery and can reuse existing headers for deduplicated originals.
+
+## Image output and retained originals
+
+Use `output_format`, `max_width`, and `max_height` on optimized still images. The server defaults to WebP at the plan bounds. Supply one or both positive pixel limits to fit the image proportionally without cropping or enlargement. AVIF and `both` require plan access. Processing is ready once the requested outputs finish.
+
+Both sync and async clients expose the wire fields below. When original delivery is enabled, `original_available` indicates that the source of an optimized upload was stored. A public upload can include `original_url` in its receipt, status and list entry. A private upload receipt can include `original_private_url` and `original_private_url_expires_at`. Private status and list entries report availability without a signed source link. Use `generate_private_url(asset_id, variant='original')` to refresh a private original link, including while optimization is pending or after it fails. Keep private links out of logs. Passthrough already serves its original bytes through the primary link. The readiness helpers continue to track the requested optimized output.

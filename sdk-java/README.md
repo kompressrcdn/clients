@@ -10,7 +10,7 @@ Add this dependency to your Maven application's `pom.xml`:
 <dependency>
   <groupId>com.kompressr</groupId>
   <artifactId>kompressr-sdk</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -42,13 +42,13 @@ The runnable [private-upload example](https://github.com/kompressrcdn/clients/bl
 ```sh
 mvn package
 mvn dependency:build-classpath -Dmdep.outputFile=target/runtime-classpath.txt -DincludeScope=runtime
-java -cp "target/kompressr-sdk-0.3.0.jar:$(cat target/runtime-classpath.txt)" examples/PrivateUpload.java ./image.png ./new-upload-receipt.txt
+java -cp "target/kompressr-sdk-0.4.0.jar:$(cat target/runtime-classpath.txt)" examples/PrivateUpload.java ./image.png ./new-upload-receipt.txt
 ```
 
 The example intentionally prints the private link for local testing. If waiting times out, keep the receipt and resume with the saved ID:
 
 ```sh
-java -cp "target/kompressr-sdk-0.3.0.jar:$(cat target/runtime-classpath.txt)" examples/ResumePrivateUpload.java 42
+java -cp "target/kompressr-sdk-0.4.0.jar:$(cat target/runtime-classpath.txt)" examples/ResumePrivateUpload.java 42
 ```
 
 Replace `42` with your receipt's ID. No upload occurs during resume.
