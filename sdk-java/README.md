@@ -10,7 +10,7 @@ Add this dependency to your Maven application's `pom.xml`:
 <dependency>
   <groupId>com.kompressr</groupId>
   <artifactId>kompressr-sdk</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -42,13 +42,13 @@ The runnable [private-upload example](https://github.com/kompressrcdn/clients/bl
 ```sh
 mvn package
 mvn dependency:build-classpath -Dmdep.outputFile=target/runtime-classpath.txt -DincludeScope=runtime
-java -cp "target/kompressr-sdk-0.3.0.jar:$(cat target/runtime-classpath.txt)" examples/PrivateUpload.java ./image.png ./new-upload-receipt.txt
+java -cp "target/kompressr-sdk-0.4.0.jar:$(cat target/runtime-classpath.txt)" examples/PrivateUpload.java ./image.png ./new-upload-receipt.txt
 ```
 
 The example intentionally prints the private link for local testing. If waiting times out, keep the receipt and resume with the saved ID:
 
 ```sh
-java -cp "target/kompressr-sdk-0.3.0.jar:$(cat target/runtime-classpath.txt)" examples/ResumePrivateUpload.java 42
+java -cp "target/kompressr-sdk-0.4.0.jar:$(cat target/runtime-classpath.txt)" examples/ResumePrivateUpload.java 42
 ```
 
 Replace `42` with your receipt's ID. No upload occurs during resume.
@@ -95,7 +95,11 @@ See [changelog](https://github.com/kompressrcdn/clients/blob/main/sdk-java/CHANG
 files.uploadFile(Path.of("archive.zip"), Options.Upload.DEFAULT.withPassthrough(true));
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

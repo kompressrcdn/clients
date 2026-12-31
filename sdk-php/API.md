@@ -26,7 +26,7 @@ A request options array accepts `timeoutMs` and `cancel` (a nonblocking `callabl
 | `uploadBytes(string $bytes, string $filename, array $options = []): array` | Uploads a PHP binary string; returns acceptance |
 | `getUploadStatus($id, array $options = []): array` | Returns a validated upload asset |
 | `waitUntilReady($id, array $options = []): array` | Returns a processed, deliverable upload asset; `timeoutMs` defaults to 120000 and `pollIntervalMs` to 2000 (maximum 30000) |
-| `generatePrivateUrl($id, array $options = []): array` | `expiresIn` defaults to 3600 seconds (60–604800); omit `variant` to sign the primary or select `webp` or `avif` |
+| `generatePrivateUrl($id, array $options = []): array` | `expiresIn` defaults to 3600 seconds (60–604800). Optional `variant` accepts `webp`, `avif` or `original` |
 | `listUploads(array $options = []): array` | Page of upload assets; requires a UUID `projectId` here or in configuration |
 | `iterateUploads(array $options = []): Generator` | Lazily fetches and yields upload rows, validating page advancement |
 | `listAssets(array $options = []): array` | Page of managed assets, including deletion state |
@@ -54,29 +54,41 @@ UploadAccepted = {
   deletion_status: active|deleting|deleted|legacy_deleted,
   visibility: public|private, original_name: string,
   original_size: int, asset_type: string,
-  cdn_url?: string, cdn_url_avif?: string, avif_size?: int, private_url?: string,
+  cdn_url?: string, cdn_url_avif?: string, avif_size?: int,
   kompressd_size?: int, savings_percent?: int|float, output_format?: string,
+  original_available?: bool, original_url?: string,
+  original_private_url?: string, original_private_url_expires_at?: string,
+  private_url?: string,
   private_url_expires_at?: string, deletion_requested_at?: string,
   data?: object-like array, external_id?: string, options?: array<string,string>,
   quality?: string, warning?: string
 }
-UploadAsset = UploadAccepted with optional original_name, plus {
+UploadAsset = UploadAccepted with optional original_name,
+  without private links and their expiries, plus {
   kompressd_size: int, savings_percent: int|float,
   can_generate_private_url: bool, created_at?: string,
-  input_format?: string, output_format?: string
+  input_format?: string
 }
-PrivateUrl = {asset_id:int, variant:webp|avif, private_url:string,
+PrivateUrl = {asset_id:int, variant:webp|avif|original, private_url:string,
               expires_at:string, expires_in:int}
 Page = {data: list<row>, page:int, limit:int, total:int}
 AssetState = {id:int, project_id:string, kind:int, source:upload|origin,
               processing_status:int, deletion_status:string,
-              storage_credited_mb:int, deletion_requested_at?:string,
+              storage_credited_mb:int, storage_credited_bytes?:int, deletion_requested_at?:string,
               accounting_status?:pending|settled|unavailable,
               last_failure?:{code:string,message:string,at:string}}
 BulkDeletion = {results:list<{id:int,status:int,accepted:bool,
                              state?:AssetState,error?:string,code?:string}>,
                 counts:{total:int,accepted:int,failed:int}}
 ```
+
+Asset detail includes `storage_credited_bytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `storage_credited_mb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
+
+An already processed upload can report `kompressd_size`, `savings_percent` and `output_format` for the primary rendition. For a public image with a secondary AVIF, `cdn_url_avif` and `avif_size` describe that rendition in bytes. An AVIF-only image uses `cdn_url` for its primary rendition.
+
+Omit `variant` to sign the primary file, including an AVIF-only image or a file stored without optimization. Request `webp` or `avif` only when that rendition exists.
+
+An optimized upload can have a retained source before processing finishes. When `original_available` is true, use `original_url` for public downloads. Private upload receipts may include `original_private_url` and `original_private_url_expires_at`. Status and list responses omit these private links. Authorize the viewer before signing a fresh link with `['variant' => 'original']`. Source availability does not mean the optimized output is ready.
 
 Public readiness requires a delivery URL; private readiness requires permission to sign one. Private assets cannot contain public delivery URLs. Deleting/deleted upload records cannot contain delivery URLs. JSON responses are limited to 2 MiB; unknown or malformed statuses are rejected.
 
@@ -114,7 +126,11 @@ A dispatched mutation that loses its response, receives malformed success data, 
 $client->uploadFile('archive.zip', ['passthrough' => true]);
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

@@ -1,6 +1,6 @@
 # PHP behavior and verification
 
-Baseline: JavaScript SDK 1.1.0 and the public HTTP contract. All file operations and all nine platform user/key operations are implemented. Native PHP uses synchronous methods, binary strings or regular file paths, associative result arrays, and a polling cancellation callback. It does not provide a JavaScript Blob or an arbitrary PHP stream adapter.
+Baseline: JavaScript SDK 1.3.0 and the public HTTP contract. All file operations and all nine platform user/key operations are implemented. Native PHP uses synchronous methods, binary strings or regular file paths, associative result arrays, and a polling cancellation callback. It does not provide a JavaScript Blob or an arbitrary PHP stream adapter.
 
 | Behavior | Implementation | Real HTTP regression |
 | --- | --- | --- |
@@ -8,7 +8,7 @@ Baseline: JavaScript SDK 1.1.0 and the public HTTP contract. All file operations
 | Bounded file memory | Native `CURLFile` | 32 MiB file to drain-only fixture, PHP allocation growth below 8 MiB |
 | Acceptance and readiness are distinct | `waitUntilReady` | Public/private readiness, processing failures, deleted assets, unusable URLs |
 | Save/resume accepted IDs | `getUploadStatus`, wait error context | Wait timeout/cancellation and resumed GET without upload |
-| Private signing and expiry | `generatePrivateUrl` | Private readiness, signing JSON fields, malformed signing response |
+| Private signing and expiry | `generatePrivateUrl` | Private readiness, primary and explicit signing, mismatched variants, retained sources and rendition metadata |
 | Pagination/filtering | `listUploads`, `iterateUploads`, `listAssets` | Encoded filters, lazy requests, page advancement rejection |
 | Deletion acceptance and bulk partial failure | `deleteAsset`, `bulkDeleteAssets` | HTTP 202 state, per-item failure in HTTP 200, duplicate ID ordering |
 | All platform operations | `PlatformClient` | All nine routes, request bodies, omitted scope defaults, empty/null scopes rejected before HTTP, explicit scopes preserved, issued secret |

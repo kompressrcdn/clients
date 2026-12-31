@@ -90,8 +90,11 @@ final class Validation {
         String status = enumResponse(n, "status", "pending", "processing", "processed", "failed", "unprocessable", "unknown");
         String visibility = enumResponse(n, "visibility", "public", "private"), deletion = deletion(n);
         String cdn = delivery(n, "cdn_url"), avif = delivery(n, "cdn_url_avif"), privateUrl = delivery(n, "private_url");
-        shape(!visibility.equals("private") || (cdn == null && avif == null));
-        shape(deletion.equals("active") || (cdn == null && avif == null && privateUrl == null));
+        String original = delivery(n, "original_url"), signedOriginal = delivery(n, "original_private_url");
+        String originalExpiry = optional(n, "original_private_url_expires_at");
+        shape(!visibility.equals("private") || (cdn == null && avif == null && original == null));
+        shape((accepted && visibility.equals("private") && deletion.equals("active")) || (signedOriginal == null && originalExpiry == null));
+        shape(deletion.equals("active") || (cdn == null && avif == null && privateUrl == null && original == null));
         var savings = n.get("savings_percent");
         shape(savings == null ? accepted : savings.isNumber() && Double.isFinite(savings.doubleValue()));
         var upload = new UploadAccepted(id, status, deletion, visibility,
@@ -102,7 +105,8 @@ final class Validation {
         return new UploadReceipt(upload,
             !accepted || n.has("kompressd_size") ? nonnegative(n, "kompressd_size") : null,
             savings == null ? null : savings.doubleValue(), optional(n, "output_format"),
-            n.has("avif_size") ? positiveResponse(n, "avif_size") : null);
+            n.has("avif_size") ? positiveResponse(n, "avif_size") : null,
+            n.has("original_available") ? bool(n, "original_available") : null, original, signedOriginal, originalExpiry);
     }
     static UploadReceipt accepted(JsonNode root) {
         JsonNode n = data(root).deepCopy();
@@ -119,18 +123,19 @@ final class Validation {
             u.deletionRequestedAt(), u.cdnUrl(), u.cdnUrlAvif(), u.privateUrl(), u.privateUrlExpiresAt(), u.data(), u.externalId(), u.options(), u.quality(), u.warning(),
             receipt.kompressdSize(), receipt.savingsPercent(), bool(n, "can_generate_private_url"), optional(n, "input_format"),
             receipt.outputFormat(), optional(n, "created_at"), u.passthrough());
-        return new UploadStatus(asset, receipt.avifSize());
+        return new UploadStatus(asset, receipt.avifSize(), receipt.originalAvailable(), receipt.originalUrl());
     }
     static PrivateUrl privateUrl(JsonNode n) {
         object(n); long ttl = num(n, "expires_in"); shape(ttl >= 60 && ttl <= 604800);
         String url = delivery(n, "private_url"); shape(url != null);
-        return new PrivateUrl(positiveResponse(n, "asset_id"), enumResponse(n, "variant", "webp", "avif"), url, str(n, "expires_at"), (int)ttl);
+        return new PrivateUrl(positiveResponse(n, "asset_id"), enumResponse(n, "variant", "webp", "avif", "original"), url, str(n, "expires_at"), (int)ttl);
     }
     static AssetState state(JsonNode n) {
         object(n); String accounting = n.has("accounting_status") ? enumResponse(n, "accounting_status", "pending", "settled", "unavailable") : null;
         Failure failure = null;
         if (n.has("last_failure")) { var f = object(n.get("last_failure")); failure = new Failure(str(f, "code"), str(f, "message"), str(f, "at")); }
-        return new AssetState(positiveResponse(n, "id"), str(n, "project_id"), positiveResponse(n, "kind"), enumResponse(n, "source", "upload", "origin"), num(n, "processing_status"), deletion(n), nonnegative(n, "storage_credited_mb"), optional(n, "deletion_requested_at"), accounting, failure);
+        return new AssetState(positiveResponse(n, "id"), str(n, "project_id"), positiveResponse(n, "kind"), enumResponse(n, "source", "upload", "origin"), num(n, "processing_status"), deletion(n), nonnegative(n, "storage_credited_mb"), optional(n, "deletion_requested_at"), accounting, failure,
+            n.has("storage_credited_bytes") ? nonnegative(n, "storage_credited_bytes") : null);
     }
     static <T> Page<T> page(JsonNode n, String key, Function<JsonNode, T> parse) {
         object(n); shape(n.path(key).isArray()); var rows = new ArrayList<T>();

@@ -93,6 +93,46 @@ describe('SDK contract and normal follow-up actions', () => {
     expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({ expires_in: 3600 });
     expect(fetch.mock.calls[2][0]).toBe('https://kompressr.com/api/upload/42/private-url');
   });
+  it('selects the primary by omission and signs only the requested rendition or retained source', async () => {
+    const signed = { asset_id: 42, private_url: 'https://cdn.example/asset?s=fixture', expires_at: '2030-01-01T00:00:00Z', expires_in: 3600 };
+    const fetch = vi.fn<Fetch>();
+    const files = client(fetch);
+    for (const variant of [undefined, 'original', 'webp', 'avif'] as const) {
+      fetch.mockResolvedValueOnce(envelope({ ...signed, variant: variant ?? 'avif' }));
+      expect((await files.generatePrivateUrl(42, { variant })).variant).toBe(variant ?? 'avif');
+      const body = JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body));
+      expect(body).toStrictEqual(variant ? { expires_in: 3600, variant } : { expires_in: 3600 });
+    }
+    fetch.mockResolvedValueOnce(envelope({ ...signed, variant: 'original' })).mockResolvedValueOnce(envelope({ ...signed, variant: 'webp' }));
+    await expect(files.generatePrivateUrl(42)).rejects.toMatchObject({ code: 'INVALID_RESPONSE', assetId: 42 });
+    await expect(files.generatePrivateUrl(42, { variant: 'original' })).rejects.toMatchObject({ code: 'INVALID_RESPONSE', assetId: 42 });
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+  it('keeps retained source links separate from the processed rendition and private signing', async () => {
+    const receipt = { ...accepted, visibility: 'private', cdn_url: undefined, original_available: true,
+      original_private_url: 'https://cdn.example/source?s=fixture', original_private_url_expires_at: '2030-01-01T00:00:00Z' };
+    const output = { ...status, original_available: true, original_url: 'https://cdn.example/source',
+      output_format: 'webp', cdn_url_avif: 'https://cdn.example/ready.avif', avif_size: 330 };
+    const fetch = vi.fn<Fetch>().mockResolvedValueOnce(envelope(receipt)).mockResolvedValueOnce(envelope(output)).mockResolvedValueOnce(envelope(output));
+    const files = client(fetch);
+    const first = await files.uploadBytes(Buffer.from('fixture'), 'output.png', { visibility: 'private' });
+    expect(first.original_private_url).toBe(receipt.original_private_url);
+    expect(first.status).toBe('processing');
+    const duplicate = await files.uploadBytes(Buffer.from('fixture'), 'output.png');
+    expect(duplicate).toMatchObject({ kompressd_size: 512, savings_percent: 50, avif_size: 330, output_format: 'webp' });
+    expect(await files.getUploadStatus(42)).toMatchObject({ original_url: output.original_url, avif_size: 330 });
+    for (const fields of [
+      { original_available: 'yes' }, { avif_size: 0 }, { original_url: 'data:,invalid' },
+      { visibility: 'private', cdn_url: undefined, original_url: output.original_url },
+      { deletion_status: 'deleting', cdn_url: undefined, original_url: output.original_url },
+      { visibility: 'private', cdn_url: undefined, original_private_url: receipt.original_private_url },
+    ]) {
+      fetch.mockResolvedValueOnce(envelope({ ...status, ...fields }));
+      await expect(files.getUploadStatus(42)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    }
+    fetch.mockResolvedValueOnce(envelope({ ...accepted, original_private_url: receipt.original_private_url }));
+    await expect(files.uploadBytes(Buffer.from('fixture'), 'output.png')).rejects.toMatchObject({ code: 'INVALID_RESPONSE', assetId: 42, mayHaveSucceeded: true });
+  });
   it('pages through upload-only results and encodes identity/metadata/deletion/status filters', async () => {
     const fetch = vi.fn<Fetch>().mockResolvedValueOnce(json({ success: true, data: [status], page: 1, limit: 1, total: 2 }))
       .mockResolvedValueOnce(json({ success: true, data: [{ ...status, id: 43 }], page: 2, limit: 1, total: 2 }));
@@ -105,11 +145,11 @@ describe('SDK contract and normal follow-up actions', () => {
   });
   it('keeps accepted deletion, later cleanup, and mixed bulk failures distinct', async () => {
     const fetch = vi.fn<Fetch>().mockResolvedValueOnce(json(lifecycle, 202))
-      .mockResolvedValueOnce(json({ ...lifecycle, deletion_status: 'deleted', processing_status: 6, storage_credited_mb: 2 }))
+      .mockResolvedValueOnce(json({ ...lifecycle, deletion_status: 'deleted', processing_status: 6, storage_credited_mb: 2, storage_credited_bytes: 1536000 }))
       .mockResolvedValueOnce(json({ results: [{ id: 42, accepted: true, status: 200, state: { ...lifecycle, deletion_status: 'deleted' } }, { id: 43, accepted: false, status: 404, code: 'ASSET_NOT_FOUND', error: 'Asset not found.' }], counts: { total: 2, accepted: 1, failed: 1 } }));
     const files = client(fetch);
     expect((await files.deleteAsset(42)).deletion_status).toBe('deleting');
-    expect((await files.getAsset(42)).storage_credited_mb).toBe(2);
+    expect(await files.getAsset(42)).toMatchObject({ storage_credited_mb: 2, storage_credited_bytes: 1536000 });
     const batch = await files.bulkDeleteAssets([42, 42, 43]); expect(batch.counts.failed).toBe(1); expect(batch.results[1].accepted).toBe(false);
     expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({ asset_ids: [42, 42, 43] });
   });
@@ -244,17 +284,20 @@ describe('passthrough mode confirmation', () => {
 
 
 describe('partial upload error recovery', () => {
-  it.each([403,409,500])('retains safe IDs on HTTP %s without replay', async status => {
+  it.each([
+    [403, 'LIMIT_EXCEEDED'], [409, 'STALE_ACTION'], [409, 'ASSET_RETIRED'], [409, 'ASSET_STORAGE_UNRESOLVED'],
+    [409, 'ASSET_LEGACY_REVIEW_REQUIRED'], [500, 'PASSTHROUGH_NOT_READY'], [503, 'SERVICE_UNAVAILABLE'],
+  ] as const)('retains safe IDs on HTTP %s %s without replay', async (status, code) => {
     for (const id of [42, 0, -1, 1.5, '42', null, Number.MAX_SAFE_INTEGER + 1]) {
       let calls = 0;
       const origin = await endpoint(async (request,response) => {
         for await (const _ of request) { /* drain multipart */ }
         calls++; response.writeHead(status, {'Content-Type':'application/json'});
-        response.end(JSON.stringify({success:false,code:'PASSTHROUGH_NOT_READY',error:'Check status.',asset_id:id,data:{asset_id:id}}));
+        response.end(JSON.stringify({success:false,code,error:'Check status.',asset_id:id,data:{asset_id:id}}));
       });
       const c = new KompressrClient({apiKey:'fixture',apiBaseUrl:origin});
       await expect(c.uploadBytes(new Uint8Array(), 'empty', {passthrough:true})).rejects.toMatchObject({
-        status,code:'PASSTHROUGH_NOT_READY',assetId:id === 42 ? 42 : undefined,mayHaveSucceeded:id === 42 || status >= 500,
+        status,code,assetId:id === 42 ? 42 : undefined,mayHaveSucceeded:id === 42 || status >= 500,
       });
       expect(calls).toBe(1);
     }

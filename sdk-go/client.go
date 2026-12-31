@@ -405,7 +405,7 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 		ttl = 3600
 	}
 	variant := o.Variant
-	if ttl < 60 || ttl > 604800 || (variant != "" && variant != "webp" && variant != "avif") {
+	if ttl < 60 || ttl > 604800 || (variant != "" && variant != "webp" && variant != "avif" && variant != "original") {
 		return zero, invalid("Use a supported variant and lifetime from 60 to 604800 seconds.")
 	}
 	body := map[string]any{"expires_in": ttl}
@@ -423,8 +423,8 @@ func (c *Client) GeneratePrivateURL(ctx context.Context, id int64, o PrivateURLO
 			return zero, e
 		}
 		v, e := parsePrivateURL(d)
-		if e == nil && v.AssetID != id {
-			e = badResponse()
+		if e == nil && (v.AssetID != id || (variant != "" && v.Variant != variant) || (variant == "" && v.Variant == "original")) {
+			return zero, badResponse()
 		}
 		return v, e
 	})

@@ -229,6 +229,59 @@ class SDKTests(unittest.TestCase):
             self.assertEqual(client.generate_private_url(42, expires_in=120, variant='webp')['variant'], 'webp')
             self.assertEqual(json.loads(server.requests[-1]['body']), {'expires_in': 120, 'variant': 'webp'})
 
+    def test_primary_and_retained_source_signing(self):
+        signed = {'asset_id': 42, 'private_url': 'https://cdn.example/private?s=fixture',
+                  'expires_at': '2030-01-01T00:00:00Z', 'expires_in': 3600}
+        variants = ['avif', 'original', 'webp', 'avif', 'original', 'webp']
+        with Server(lambda r, n: envelope({**signed, 'variant': variants[n - 1]})) as server:
+            client = make(server)
+            for variant in (None, 'original', 'webp', 'avif'):
+                result = client.generate_private_url(42, variant=variant)
+                self.assertEqual(result['variant'], variant or 'avif')
+                expected = {'expires_in': 3600}
+                if variant:
+                    expected['variant'] = variant
+                self.assertEqual(json.loads(server.requests[-1]['body']), expected)
+            for variant in (None, 'original'):
+                with self.assertRaises(KompressrError) as caught:
+                    client.generate_private_url(42, variant=variant)
+                self.assertEqual(caught.exception.code, 'INVALID_RESPONSE')
+                self.assertEqual(caught.exception.asset_id, 42)
+            self.assertEqual(len(server.requests), 6)
+
+    def test_retained_source_and_rendition_metadata(self):
+        receipt = dict(FIXTURE['accepted'], visibility='private', original_available=True,
+                       original_private_url='https://cdn.example/source?s=fixture',
+                       original_private_url_expires_at='2030-01-01T00:00:00Z')
+        del receipt['cdn_url']
+        ready = processed(original_available=True, original_url='https://cdn.example/source',
+                          output_format='webp', cdn_url_avif='https://cdn.example/ready.avif', avif_size=330)
+        responses = [receipt, dict(ready, asset_id=42), ready]
+        with Server(lambda r, n: envelope(responses[n - 1])) as server:
+            client = make(server)
+            first = client.upload_bytes(b'fixture', 'fixture.png', visibility='private')
+            self.assertEqual(first['original_private_url'], receipt['original_private_url'])
+            self.assertEqual(first['status'], 'processing')
+            duplicate = client.upload_bytes(b'fixture', 'fixture.png')
+            for key in ('output_format', 'savings_percent', 'kompressd_size', 'avif_size'):
+                self.assertEqual(duplicate[key], ready[key])
+            self.assertEqual(client.get_upload_status(42)['original_url'], ready['original_url'])
+            for fields in ({'original_available': 'yes'}, {'avif_size': 0}, {'original_url': 'data:,invalid'},
+                           {'visibility': 'private', 'original_url': ready['original_url']},
+                           {'deletion_status': 'deleting', 'original_url': ready['original_url']},
+                           {'visibility': 'private', 'original_private_url': receipt['original_private_url']}):
+                malformed = processed(**fields)
+                malformed.pop('cdn_url', None)
+                responses.append(malformed)
+                with self.assertRaises(KompressrError) as caught:
+                    client.get_upload_status(42)
+                self.assertEqual(caught.exception.code, 'INVALID_RESPONSE')
+            responses.append(dict(receipt, visibility='public'))
+            with self.assertRaises(KompressrError) as caught:
+                client.upload_bytes(b'fixture', 'fixture.png')
+            self.assertEqual(caught.exception.asset_id, 42)
+            self.assertTrue(caught.exception.may_have_succeeded)
+
     def test_pagination_filters_lazy_progression(self):
         def respond(request, count):
             return {'success': True, 'data': [processed(id=41 + count)], 'page': count, 'limit': 1, 'total': 2}
@@ -255,11 +308,13 @@ class SDKTests(unittest.TestCase):
             self.assertEqual(len(server.requests), 1)
 
     def test_deletion_states_and_per_item_bulk_results(self):
-        responses = [FIXTURE['deletionAccepted'], {**FIXTURE['deletionAccepted'], 'deletion_status': 'deleted', 'storage_credited_mb': 2}, FIXTURE['bulkDeletion']]
+        responses = [FIXTURE['deletionAccepted'], {**FIXTURE['deletionAccepted'], 'deletion_status': 'deleted', 'storage_credited_mb': 2, 'storage_credited_bytes': 1536000}, FIXTURE['bulkDeletion']]
         with Server(lambda r, n: responses[n - 1]) as server:
             client = make(server)
             self.assertEqual(client.delete_asset(42)['deletion_status'], 'deleting')
-            self.assertEqual(client.get_asset(42)['storage_credited_mb'], 2)
+            detail = client.get_asset(42)
+            self.assertEqual(detail['storage_credited_mb'], 2)
+            self.assertEqual(detail['storage_credited_bytes'], 1536000)
             batch = client.bulk_delete_assets([42, 42, 43])
             self.assertEqual(batch['counts']['failed'], 1)
             self.assertFalse(batch['results'][1]['accepted'])

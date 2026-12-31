@@ -132,6 +132,7 @@ class ClientTest < Minitest::Test
     failure('validation') { c.upload_bytes('abc', 'file', data: { 'x' => 'é' * 257 }) }
     failure('validation') { c.upload_bytes('abc', 'file', visibility: 'other') }
     failure('validation') { c.generate_private_url(41, expires_in: 59) }
+    failure('validation') { c.generate_private_url(41, variant: 'png') }
     failure('validation') { c.list_uploads(data: { 'x' => 2 }) }
     failure('validation') { c.bulk_delete_assets([]) }
     failure('validation') { c.bulk_delete_assets([41] * 101) }
@@ -187,10 +188,89 @@ class ClientTest < Minitest::Test
     c = client(s)
     assert_equal 'private', c.wait_until_ready(41)['visibility']
     assert_equal 1, s.requests.size
-    [nil, 'avif', 'webp'].each do |variant|
+    [nil, 'avif', 'webp', 'original'].each do |variant|
       options = variant.nil? ? {} : { variant: variant }
       assert_equal variant || 'avif', c.generate_private_url(41, expires_in: 60, **options)['variant']
       assert_equal({ 'expires_in' => 60 }.merge(options.transform_keys(&:to_s)), JSON.parse(s.requests.last[:body]))
+    end
+  end
+
+  def test_sign_primary_or_explicit_variant_without_substitution
+    link = { 'asset_id' => 41, 'private_url' => 'https://cdn.example/private',
+             'expires_at' => '2030-01-01T00:00:00Z', 'expires_in' => 3600 }
+    s = server { [200, {}, envelope(link.merge('variant' => 'avif'))] }
+    assert_equal 'avif', client(s).generate_private_url(41)['variant']
+    assert_equal({ 'expires_in' => 3600 }, JSON.parse(s.requests.first[:body]))
+    [[nil, 'original'], ['original', 'webp'], ['webp', 'avif']].each do |requested, returned|
+      s = server { [200, {}, envelope(link.merge('variant' => returned))] }
+      error = failure('invalid_response') { client(s).generate_private_url(41, variant: requested) }
+      assert_equal 41, error.asset_id
+      assert error.may_have_succeeded
+      assert_equal 1, s.requests.size
+    end
+  end
+
+  def test_signing_uses_the_variant_sent_even_if_the_callers_string_changes
+    variant = +'webp'
+    s = server do |request|
+      assert_equal 'webp', JSON.parse(request[:body])['variant']
+      variant.replace('original')
+      [200, {}, envelope({ 'asset_id' => 41, 'variant' => 'original', 'private_url' => 'https://cdn.example/source',
+                           'expires_at' => '2030-01-01T00:00:00Z', 'expires_in' => 3600 })]
+    end
+    error = failure('invalid_response') { client(s).generate_private_url(41, variant: variant) }
+    assert_equal 'original', variant
+    assert_equal 41, error.asset_id
+    assert error.may_have_succeeded
+    assert_equal 1, s.requests.size
+  end
+
+  def test_source_and_rendition_metadata_survive_upload_status_and_list
+    fields = { 'original_available' => true, 'original_url' => 'https://cdn.example/source',
+               'cdn_url_avif' => 'https://cdn.example/sample.avif', 'avif_size' => 1,
+               'kompressd_size' => 2, 'savings_percent' => 33.3, 'output_format' => 'image/webp' }
+    receipt = accepted
+    receipt['data'].merge!(fields)
+    row = asset.merge(fields)
+    replies = [receipt, envelope(row), page([row])]
+    s = server { |_, _, index| [200, {}, replies.fetch(index - 1)] }
+    c = client(s)
+    [c.upload_bytes('abc', 'sample.png'), c.get_upload_status(41), c.list_uploads['data'].first].each do |result|
+      assert_equal fields, result.slice(*fields.keys)
+    end
+    private_fields = { 'original_available' => true, 'original_private_url' => 'https://cdn.example/source?signature=fixture',
+                       'original_private_url_expires_at' => '2030-01-01T00:00:00Z' }
+    receipt = accepted(status: 'processing', visibility: 'private')
+    receipt['data'].delete('cdn_url')
+    receipt['data'].merge!(private_fields)
+    s = server { [200, {}, receipt] }
+    result = client(s).upload_bytes('abc', 'sample.png', visibility: 'private')
+    assert_equal 'processing', result['status']
+    assert_equal private_fields, result.slice(*private_fields.keys)
+  end
+
+  def test_unsafe_source_links_and_bad_output_metadata_preserve_upload_id
+    url = 'https://cdn.example/source'
+    [{ original_url: 'file:///source' }, { original_url: url, visibility: 'private' },
+     { original_url: url, deletion_status: 'deleting' }, { original_private_url: url },
+     { original_private_url_expires_at: '2030-01-01T00:00:00Z' },
+     { visibility: 'private', original_private_url: 'file:///source' },
+     { visibility: 'private', original_private_url: url, deletion_status: 'deleted' },
+     { original_available: 'true' }, { avif_size: 0 }, { kompressd_size: -1 }, { savings_percent: '50' }].each do |fields|
+      receipt = accepted
+      receipt['data'].delete('cdn_url')
+      receipt['data'].merge!(fields.transform_keys(&:to_s))
+      s = server { [200, {}, receipt] }
+      error = failure('invalid_response') { client(s).upload_bytes('abc', 'sample.png') }
+      assert_equal 41, error.asset_id
+      assert error.may_have_succeeded
+      assert_equal 1, s.requests.size
+    end
+    { original_private_url: url, original_private_url_expires_at: '2030-01-01T00:00:00Z' }.each do |key, value|
+      row = asset(visibility: 'private').reject { |name, _| name == 'cdn_url' }
+      row[key.to_s] = value
+      s = server { [200, {}, envelope(row)] }
+      failure('invalid_response') { client(s).get_upload_status(41) }
     end
   end
 
@@ -274,12 +354,18 @@ class ClientTest < Minitest::Test
   end
 
   def test_asset_listing_detail_delete_and_partial_bulk
+    deleting = false
     s = server do |request|
       case request[:target]
       when '/api/assets?page=1&limit=20&deletion_status=active'
         [200, {}, page([state])]
       when '/api/assets/41'
-        [200, {}, state(deletion_status: request[:method] == 'DELETE' ? 'deleting' : 'active')]
+        if request[:method] == 'DELETE'
+          deleting = true
+          [202, {}, state(deletion_status: 'deleting')]
+        else
+          [200, {}, deleting ? state(deletion_status: 'deleting', storage_credited_bytes: 0) : state]
+        end
       when '/api/assets/bulk-delete'
         assert_equal [41, 42, 41], JSON.parse(request[:body])['asset_ids']
         [200, {}, { 'results' => [{ 'id' => 41, 'status' => 202, 'accepted' => true, 'state' => state(deletion_status: 'deleting') },
@@ -291,8 +377,11 @@ class ClientTest < Minitest::Test
     end
     c = client(s)
     assert_equal 41, c.list_assets(deletion_status: 'active')['data'][0]['id']
-    assert_equal 'active', c.get_asset(41)['deletion_status']
+    detail = c.get_asset(41)
+    assert_equal 'active', detail['deletion_status']
+    refute detail.key?('storage_credited_bytes')
     assert_equal 'deleting', c.delete_asset(41)['deletion_status']
+    assert_equal 0, c.get_asset(41)['storage_credited_bytes']
     result = c.bulk_delete_assets([41, 42, 41])
     assert_equal 1, result['counts']['failed']
     assert_equal 'FORBIDDEN', result['results'][1]['code']

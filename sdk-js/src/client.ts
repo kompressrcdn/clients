@@ -114,16 +114,18 @@ export class KompressrClient {
       throw error;
     } finally { deadline.dispose(); }
   }
-  async generatePrivateUrl(id: number, options: RequestOptions & { expiresIn?: number; variant?: 'webp' | 'avif' } = {}) {
+  async generatePrivateUrl(id: number, options: RequestOptions & { expiresIn?: number; variant?: 'webp' | 'avif' | 'original' } = {}) {
+    const { variant } = options;
     const expires = positive(options.expiresIn ?? 3600, 'expiresIn', 604800);
-    if (expires < 60 || (options.variant !== undefined && !['webp', 'avif'].includes(options.variant))) invalid('Use a supported variant and lifetime from 60 to 604800 seconds.');
+    if (expires < 60 || (variant !== undefined && !['webp', 'avif', 'original'].includes(variant))) invalid('Use a supported variant and lifetime from 60 to 604800 seconds.');
     const requestedId = assetId(id);
     return this.transport.mutate(`/api/upload/${requestedId}/private-url`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expires_in: expires, variant: options.variant }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expires_in: expires, variant }),
     }, value => {
       const response = record(value);
       if (response.success !== true) invalidResponse();
       const result = privateUrl(response.data);
+      if (variant ? result.variant !== variant : result.variant === 'original') invalidResponse('API returned an unexpected private URL variant.');
       if (result.asset_id !== id) invalidResponse('API returned a different asset ID.');
       return result;
     }, options, { assetId: requestedId });

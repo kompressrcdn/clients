@@ -174,7 +174,8 @@ internal static class Validation
         String(Field(value, "asset_type"));
         if (value.TryGetProperty("passthrough", out var passthrough)) Boolean(passthrough);
         if (accepted) String(Field(value, "original_name"));
-        Strings(value, "original_name", "deletion_requested_at", "external_id", "created_at", "input_format", "output_format", "private_url_expires_at", "warning");
+        Strings(value, "original_name", "deletion_requested_at", "external_id", "created_at", "input_format", "output_format", "private_url_expires_at", "original_private_url_expires_at", "warning");
+        if (value.TryGetProperty("original_available", out var original)) Boolean(original);
         if (value.TryGetProperty("avif_size", out var avifSize)) Integer(avifSize, 1);
         if (!accepted || value.TryGetProperty("kompressd_size", out _)) Integer(Field(value, "kompressd_size"), 0);
         if (!accepted || value.TryGetProperty("savings_percent", out _))
@@ -183,11 +184,15 @@ internal static class Validation
             if (savings.ValueKind != JsonValueKind.Number || !savings.TryGetDouble(out var number) || !double.IsFinite(number))
                 throw KompressrException.BadResponse();
         }
-        foreach (var key in new[] { "cdn_url", "cdn_url_avif", "private_url" })
+        bool active = String(Field(value, "deletion_status")) == "active";
+        bool isPrivate = String(Field(value, "visibility")) == "private";
+        if ((!accepted || !active || !isPrivate) && (value.TryGetProperty("original_private_url", out _) || value.TryGetProperty("original_private_url_expires_at", out _)))
+            throw KompressrException.BadResponse();
+        foreach (var key in new[] { "cdn_url", "cdn_url_avif", "private_url", "original_url", "original_private_url" })
         {
             if (!value.TryGetProperty(key, out var url)) continue;
             Url(url);
-            if (String(Field(value, "deletion_status")) != "active" || (String(Field(value, "visibility")) == "private" && key != "private_url"))
+            if (!active || (isPrivate && key is not ("private_url" or "original_private_url")))
                 throw KompressrException.BadResponse();
         }
         if (value.TryGetProperty("data", out var data)) MetadataResponse(data);
@@ -201,19 +206,21 @@ internal static class Validation
         Boolean(Field(value, "can_generate_private_url"));
         return Decode<UploadAsset>(value);
     }
-    internal static PrivateUrl SignedUrl(JsonElement envelope, long id)
+    internal static PrivateUrl SignedUrl(JsonElement envelope, long id, string? requestedVariant)
     {
         var value = Data(envelope);
         if (Integer(Field(value, "asset_id"), 1) != id) throw KompressrException.BadResponse();
-        EnumValue(Field(value, "variant"), "webp", "avif");
+        var variant = String(Field(value, "variant"));
+        if (requestedVariant is null ? variant is not ("webp" or "avif") : requestedVariant != variant) throw KompressrException.BadResponse();
         Url(Field(value, "private_url"));
-        return new() { AssetId = id, Variant = String(Field(value, "variant")), Url = String(Field(value, "private_url")),
+        return new() { AssetId = id, Variant = variant, Url = String(Field(value, "private_url")),
             ExpiresAt = String(Field(value, "expires_at")), ExpiresIn = (int)Integer(Field(value, "expires_in"), 60, 604800) };
     }
     internal static AssetState Asset(JsonElement value)
     {
         Integer(Field(value, "id"), 1); String(Field(value, "project_id")); Integer(Field(value, "kind"), 1);
         Integer(Field(value, "storage_credited_mb"), 0); Integer(Field(value, "processing_status"));
+        if (value.TryGetProperty("storage_credited_bytes", out var bytes)) Integer(bytes, 0);
         EnumValue(Field(value, "source"), "upload", "origin"); EnumValue(Field(value, "deletion_status"), Deletions);
         Strings(value, "deletion_requested_at");
         if (value.TryGetProperty("accounting_status", out var accounting)) EnumValue(accounting, "pending", "settled", "unavailable");

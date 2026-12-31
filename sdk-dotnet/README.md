@@ -7,7 +7,7 @@ Upload files, wait for processing and return delivery links from your C# backend
 Run from the directory containing your application's project file:
 
 ```sh
-dotnet add package Kompressr.Sdk --version 0.3.0
+dotnet add package Kompressr.Sdk --version 0.4.0
 ```
 
 Create a [Kompressr account](https://kompressr.com/signup), choose a plan with API upload access, and create a project. Get its API key from **Dashboard → Projects → API Keys**, then configure `KOMPRESSR_API_KEY` in your backend's secret store. Check [pricing](https://kompressr.com/pricing#file-support) for current file limits and scoped-key access.
@@ -132,7 +132,11 @@ The [API reference](https://github.com/kompressrcdn/clients/blob/main/sdk-dotnet
 await files.UploadFileAsync("archive.zip", new() { Passthrough = true });
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

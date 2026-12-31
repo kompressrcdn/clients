@@ -177,9 +177,12 @@ public final class KompressrClient implements AutoCloseable {
         Validation.id(id); var options = supplied == null ? Options.Signing.DEFAULT : supplied;
         var body = new LinkedHashMap<String, Object>();
         body.put("expires_in", ttl(options.expiresIn()));
-        if (options.variant() != null) body.put("variant", Validation.choice(options.variant(), "webp", "avif"));
+        if (options.variant() != null) body.put("variant", Validation.choice(options.variant(), "webp", "avif", "original"));
         return transport.request("POST", "/api/upload/" + id + "/private-url", Transport.json(body), request, false, id, false, root -> {
-            var result = Validation.privateUrl(Validation.data(root)); Validation.shape(result.assetId() == id); return result;
+            var result = Validation.privateUrl(Validation.data(root));
+            Validation.shape(result.assetId() == id);
+            Validation.shape(options.variant() == null ? !result.variant().equals("original") : options.variant().equals(result.variant()));
+            return result;
         });
     }
     static LinkedHashMap<String, String> pagination(Integer page, Integer limit) {

@@ -40,6 +40,10 @@ export interface UploadAccepted {
   kompressd_size?: number;
   savings_percent?: number;
   output_format?: string;
+  original_available?: boolean;
+  original_url?: string;
+  original_private_url?: string;
+  original_private_url_expires_at?: string;
   private_url?: string;
   private_url_expires_at?: string;
   data?: CustomerData;
@@ -48,7 +52,7 @@ export interface UploadAccepted {
   quality?: VideoQuality;
   warning?: string;
 }
-export interface UploadAsset extends Omit<UploadAccepted, 'original_name'> {
+export interface UploadAsset extends Omit<UploadAccepted, 'original_name' | 'original_private_url' | 'original_private_url_expires_at'> {
   original_name?: string;
   kompressd_size: number;
   savings_percent: number;
@@ -58,7 +62,7 @@ export interface UploadAsset extends Omit<UploadAccepted, 'original_name'> {
 }
 export interface PrivateUrl {
   asset_id: number;
-  variant: 'webp' | 'avif';
+  variant: 'webp' | 'avif' | 'original';
   private_url: string;
   expires_at: string;
   expires_in: number;
@@ -83,6 +87,7 @@ export interface AssetState {
   deletion_status: DeletionStatus;
   deletion_requested_at?: string;
   storage_credited_mb: number;
+  storage_credited_bytes?: number;
   accounting_status?: 'pending' | 'settled' | 'unavailable';
   last_failure?: { code: string; message: string; at: string };
 }

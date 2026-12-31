@@ -1,11 +1,11 @@
 # Behavior parity
 
-The Go SDK 0.2.0 implements the public file and platform APIs of JS SDK 1.1.0 against contract snapshot 2026-11-18. Dashboard/session routes are outside SDK scope. This matrix identifies executable local evidence; it does not claim production verification.
+The Go SDK implements the file and platform APIs in the shared contract snapshot. Dashboard/session routes are outside SDK scope. This matrix identifies executable local evidence; it does not claim production verification.
 
 | Surface or behavior | Go API | Evidence |
 | --- | --- | --- |
 | Upload file, selected bytes, native stream; fields first | `UploadFile`, `UploadBytes`, `UploadReader` | `TestPublicFileLifecycle`, `TestUploadBytesSelectedSlice`, `TestReaderClosedAndExactSize`, `TestUploadFileRejectsNamedPipeBeforeOpen` |
-| Public/private status, readiness, fresh signing | `GetUploadStatus`, `WaitUntilReady`, `GeneratePrivateURL` | `TestPrivateFileLifecycle`, `TestReadinessStates`, `TestExistingUnnamedAssets` |
+| Public/private status, readiness, fresh signing | `GetUploadStatus`, `WaitUntilReady`, `GeneratePrivateURL` | `TestPrivateFileLifecycle`, `TestPrivatePrimaryAndOriginalSigning`, `TestRetainedOriginalUploadAndStatus`, `TestReadinessStates`, `TestExistingUnnamedAssets` |
 | Filtered uploads, lazy bounded pages | `ListUploads`, `IterateUploads` | `TestPaginationAndFilters`, `TestIteratorStopsOnBreakAndRejectsBadPage` |
 | Managed asset listing/detail and deletion | `ListAssets`, `GetAsset`, `DeleteAsset`, `BulkDeleteAssets` | `TestDeletionAndMixedBulk`, `TestProjectOnlyRequiredForUploadListing`, `TestWrongAssetID` |
 | All nine identity/key operations | `PlatformClient` | `TestPlatformCompleteLifecycle`, `TestExplicitEmptyScopesRejectedBeforeDispatch` |

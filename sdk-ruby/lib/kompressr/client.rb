@@ -87,10 +87,16 @@ module Kompressr
     def generate_private_url(asset_id, expires_in: 3600, variant: nil, timeout: nil, cancel: nil)
       Validation.positive(asset_id, 'asset_id')
       ttl(expires_in)
-      Validation.enum(variant, %w[webp avif], 'variant') unless variant.nil?
-      @transport.request("/api/upload/#{asset_id}/private-url", method: 'POST', body: { 'expires_in' => expires_in, 'variant' => variant }.compact, timeout: timeout, cancel: cancel, asset_id: asset_id) do |value|
+      body = { 'expires_in' => expires_in }
+      unless variant.nil?
+        variant = Validation.enum(variant, Validation::VARIANTS, 'variant').dup.freeze
+        body['variant'] = variant
+      end
+      @transport.request("/api/upload/#{asset_id}/private-url", method: 'POST', body: body, timeout: timeout, cancel: cancel, asset_id: asset_id) do |value|
         result = Validation.private_url(Validation.data(value))
         Validation.bad('API returned a different asset ID.') unless result['asset_id'] == asset_id
+        matches = variant.nil? ? result['variant'] != 'original' : result['variant'] == variant
+        Validation.bad('API returned a different variant.') unless matches
         result
       end
     end

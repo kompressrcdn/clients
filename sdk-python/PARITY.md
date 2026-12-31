@@ -1,12 +1,12 @@
 # Behavior and verification map
 
-Baseline: JS SDK 1.1.0 and the shared API contract. `tests/test_sdk.py` uses real loopback HTTP servers and synthetic credentials. The lifecycle fixture is copied from `contracts/fixtures/file-lifecycle.json` so source distributions can test independently.
+Baseline: JS SDK 1.3.0 and the shared API contract. `tests/test_sdk.py` uses real loopback HTTP servers and synthetic credentials. The lifecycle fixture is copied from `contracts/fixtures/file-lifecycle.json` so source distributions can test independently.
 
 | JS surface / guarantee | Python surface | Regression evidence in `tests/test_sdk.py` |
 | --- | --- | --- |
 | uploadFile / uploadBytes / uploadBlob | upload_file / upload_bytes / upload_stream | real_file_multipart_separate_origins_and_polling; bytes_view_boundaries_and_snapshot; stream_reads_are_bounded_and_caller_retains_ownership; large_file_streaming_has_bounded_memory (32 MiB file, under 8 MiB traced allocations) |
 | getUploadStatus / waitUntilReady | get_upload_status / wait_until_ready | private_lifecycle_and_signing; optional_original_name; terminal_processing_states_with_url; readiness_requires_active_correct_delivery |
-| generatePrivateUrl | generate_private_url | private_lifecycle_and_signing; mutations_invalid_json_and_incomplete_shapes_keep_ambiguity |
+| generatePrivateUrl | generate_private_url | private_lifecycle_and_signing, primary_and_retained_source_signing, retained_source_and_rendition_metadata, mutations_invalid_json_and_incomplete_shapes_keep_ambiguity |
 | listUploads / iterateUploads | list_uploads / iterate_uploads | pagination_filters_lazy_progression; invalid_pagination_and_empty_stop |
 | listAssets / getAsset / deleteAsset / bulkDeleteAssets | list_assets / get_asset / delete_asset / bulk_delete_assets | asset_listing_needs_no_project; deletion_states_and_per_item_bulk_results; mismatched_single_asset_response_retains_requested_id |
 | All nine platform methods | Same names in snake_case on platform | platform_all_routes_one_time_secrets_and_no_delete_default; platform_explicit_restrictions_and_counter_validation; empty_scopes_rejected_while_omission_keeps_defaults; empty_scopes_rejected_before_async_dispatch |

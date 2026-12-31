@@ -1,6 +1,8 @@
 # Java API reference
 
-`com.kompressr.KompressrClient`, `Options`, `Models`, `CancellationToken` and `KompressrException` form the public API. Responses are typed records with camel-case accessors; optional fields are null. Collection results are immutable. `UploadAccepted`, `UploadAsset`, `PrivateUrl` and `IssuedKey` deliberately exclude links/secrets from `toString()`.
+`com.kompressr.KompressrClient`, `Options`, `Models`, `CancellationToken` and `KompressrException` form the public API. Responses are typed records with camel-case accessors; optional fields are null. Collection results are immutable. `UploadAccepted`, `UploadAsset`, `UploadReceipt`, `UploadStatus`, `PrivateUrl` and `IssuedKey` deliberately exclude links/secrets from `toString()`.
+
+Previous constructors remain available. Java record patterns for `UploadReceipt`, `UploadStatus` and `AssetState` must include their additional components. The shapes of `UploadAccepted` and `UploadAsset` are unchanged.
 
 ## Configuration
 
@@ -34,11 +36,15 @@ Use `uploadFileWithRenditions` or `uploadBytesWithRenditions` to receive an `Upl
 
 `Options.Wait(timeout, pollInterval, cancellation)` defaults to two minutes and a two-second poll interval (maximum 30 seconds). It requires active deletion state. Processed public files need a CDN URL; processed private files need `canGeneratePrivateUrl=true`. Failed/unprocessable/unknown states produce `PROCESSING_FAILED`; deleting/deleted states produce `ASSET_DELETED`. Readiness does not automatically mint a private link.
 
-`Options.Signing(expiresIn, variant)` defaults to 3600 seconds and signs the primary; TTL is 60–604800 and variant is `webp` or `avif`. Availability, ownership and processing are enforced by the service.
+`Options.Signing(expiresIn, variant)` defaults to 3600 seconds (60–604800 allowed). Leave `variant` null for the primary file, including an AVIF-only image or a Store original file. An explicit `webp` or `avif` requests that rendition. To sign the retained source of an optimized private upload, use `new Options.Signing(null, "original")` when `originalAvailable()` is true, even while optimization is pending. Only return the link to an authorized caller.
+
+`UploadReceipt` and `UploadStatus` from the `WithRenditions` methods can include `originalAvailable()` and a public `originalUrl()`. A private upload receipt can include `originalPrivateUrl()` and `originalPrivateUrlExpiresAt()`. Status and list results never include these signed source links. Missing optional fields are null.
 
 `Options.UploadFilters(projectId, page, limit, visibility, status, externalId, data, deletionStatus)` supports status names `pending`, `processing`, `processed`, `failed`, `unprocessable`, or string numbers `1`–`6`; data filter values must be strings. `Options.AssetFilters(page, limit, deletionStatus)` supports lifecycle listing. Pagination defaults to page 1, limit 20, with maximum limit 100. Deletion states are `active`, `deleting`, `deleted`, `legacy_deleted`; omitted selects the server's active default. `externalId` supports up to 512 UTF-8 bytes. The iterator fetches each page on demand with its own finite request budget and stops if iteration stops. Offset pagination is not an immutable snapshot under concurrent changes.
 
 `AssetState` is a lifecycle record, without delivery metadata. `storageCreditedMb` reflects recorded physical-removal credit, not a billing guarantee. Bulk inputs allow 1–100 IDs including duplicates; expected output is deduplicated in first-seen order. HTTP 200 may contain failed items. Deletion acceptance does not certify cache removal; use asset detail to inspect progress. There is no implicit delete-by-URL or batch expansion.
+
+Asset detail includes `storageCreditedBytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `storageCreditedMb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 ## Platform operations
 
@@ -79,7 +85,11 @@ Calls are synchronous and thread-safe. A shared, bounded pool permits up to 64 c
 files.uploadFile(Path.of("archive.zip"), Options.Upload.DEFAULT.withPassthrough(true));
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

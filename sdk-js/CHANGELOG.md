@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Show when the retained source is available, independently of optimized output readiness. Use its public URL or request a private link with the `original` variant.
+- Check that private links match the requested variant. Omitting the variant continues to sign the primary file.
+- Report exact storage credits in bytes when available, preserving the legacy rounded value.
+
 ## 1.2.0
 
 - Expose output format, sizes, and additional delivery URLs in upload results when the server provides them.

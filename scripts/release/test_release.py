@@ -191,6 +191,17 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(r, 'read_json', return_value=lock), patch.object(r, 'registry', return_value=data), self.assertRaises(RuntimeError):
                 r.sdk_dependency()
 
+    def test_mcp_release_checks_published_bytes_independently_of_local_sdk(self):
+        lock = {'packages': {'node_modules/@kompressr/sdk': {'version': '1.1.0', 'integrity': 'sha512-published'}}}
+        registry = {'dist': {'integrity': 'sha512-published'}}
+        with patch.object(r, 'read_json', return_value=lock), patch.object(r, 'registry', return_value=registry) as lookup, patch.object(r, 'run') as pack:
+            r.sdk_dependency()
+            lookup.assert_called_once_with('sdk-js', '1.1.0')
+            pack.assert_not_called()
+            lock['packages']['node_modules/@kompressr/sdk']['integrity'] = 'sha512-local'
+            with self.assertRaisesRegex(RuntimeError, 'exact SDK lockfile'):
+                r.sdk_dependency()
+
     def test_sdk_release_build_is_independent_of_mcp(self):
         with patch.object(r, 'run') as run, patch.object(r, 'sdk_dependency') as dependency:
             r.build('sdk-js', '1.1.1', self.directory)

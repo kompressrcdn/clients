@@ -19,7 +19,7 @@ paths:
         and visibility. The project is inferred from the key; no project_id is required.
         Results are ordered by descending asset ID.
         accounting_status and last_failure are omitted and
-        storage_credited_mb is always 0. Use GET /api/assets/{id} for those details.
+        storage_credited_mb is always 0 and storage_credited_bytes is omitted. Use GET /api/assets/{id} for those details.
         Response data is an array, with page, limit, and total alongside it.
       parameters:
         - in: query
@@ -73,7 +73,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AssetDeletionState'}
-              example: {id: 123, project_id: 660e8400-e29b-41d4-a716-446655440001, kind: 1, source: upload, processing_status: 6, deletion_status: deleted, deletion_requested_at: '2026-09-17T10:30:00Z', storage_credited_mb: 2, accounting_status: settled}
+              example: {id: 123, project_id: 660e8400-e29b-41d4-a716-446655440001, kind: 1, source: upload, processing_status: 6, deletion_status: deleted, deletion_requested_at: '2026-09-17T10:30:00Z', storage_credited_mb: 2, storage_credited_bytes: 1536000, accounting_status: settled}
         '400': {description: Asset ID must be a positive integer, $ref: '#/components/responses/Error'}
         '401': {description: Missing or invalid bearer key, $ref: '#/components/responses/Error'}
         '403': {description: Missing status scope or inactive project, $ref: '#/components/responses/Error'}
@@ -95,8 +95,9 @@ paths:
         Storage credits follow recorded file removal. The response is the asset state
         directly, without a success/data envelope. Retry the same ID safely even after
         a timeout or lost response; that ID cannot delete its replacement.
-        Browser/offline copies cannot be recalled. An explicit reupload or fresh
-        URL-prepend regeneration can reuse the URL with a new asset ID.
+        Browser and offline copies cannot be recalled. A public Store original reupload
+        after deletion receives a new asset ID and a fresh URL. An optimized reupload or
+        URL Prepend regeneration can reuse the URL with a new asset ID.
       responses:
         '202':
           description: Deletion accepted; file removal may still be pending.
@@ -111,7 +112,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AssetDeletionState'}
-              example: {id: 123, project_id: 660e8400-e29b-41d4-a716-446655440001, kind: 1, source: upload, processing_status: 6, deletion_status: deleted, deletion_requested_at: '2026-09-17T10:30:00Z', storage_credited_mb: 2, accounting_status: settled}
+              example: {id: 123, project_id: 660e8400-e29b-41d4-a716-446655440001, kind: 1, source: upload, processing_status: 6, deletion_status: deleted, deletion_requested_at: '2026-09-17T10:30:00Z', storage_credited_mb: 2, storage_credited_bytes: 1536000, accounting_status: settled}
         '400': {description: Asset ID must be a positive integer, $ref: '#/components/responses/Error'}
         '401': {description: Missing or invalid bearer key, $ref: '#/components/responses/Error'}
         '403': {description: Missing delete scope or inactive project, $ref: '#/components/responses/Error'}
@@ -185,24 +186,36 @@ paths:
     get:
       summary: Session asset detail
       security: [{sessionCookie: []}]
-      description: Requires an authenticated organization session; returns the same safe state as the credential detail route.
+      description: Keep the X-Action-Session response header and the asset's action_version together while the user reviews this asset for deletion.
       responses:
         '200':
-          description: Safe asset state
+          description: Safe asset state with a comparison value for this login and asset.
+          headers:
+            X-Action-Session:
+              required: true
+              schema: {$ref: '#/components/schemas/ActionProof'}
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/AssetDeletionState'}
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/AssetDeletionState'
+                  - type: object
+                    required: [action_version]
+                    properties:
+                      action_version: {$ref: '#/components/schemas/ActionProof'}
         '401': {description: Missing or expired session}
         '404': {description: Missing or outside the organization}
     delete:
       summary: Session permanent asset deletion
       security: [{sessionCookie: []}]
       parameters:
+        - $ref: '#/components/parameters/ActionSession'
+        - $ref: '#/components/parameters/ActionVersion'
         - in: header
           name: X-CSRF-Token
           required: true
           schema: {type: string}
-      description: Requires organization admin, session, CSRF, and dashboard rate limits. Exhausted quota or an absent subscription does not prevent deletion.
+      description: Requires organization admin, session, CSRF, and dashboard rate limits. Send the reviewed asset's action_version from the session detail or list as X-Action-Version. Exhausted quota or an absent subscription does not prevent deletion.
       responses:
         '202':
           description: Accepted; file removal may still be pending.
@@ -216,31 +229,66 @@ paths:
               schema: {$ref: '#/components/schemas/AssetDeletionState'}
         '403': {description: Missing admin authority or invalid CSRF token}
         '404': {description: Missing or outside the organization}
-        '409': {description: Contact support for this historical deletion.}
-        '503': {description: Deletion disabled or temporarily unavailable (ASSET_DELETION_UNAVAILABLE), or request timed out (REQUEST_LIMIT_REACHED). A timeout may follow acceptance; inspect or retry the same ID.}
+        '409':
+          description: For STALE_ACTION, reload and review the asset before submitting again. For ASSET_LEGACY_REVIEW_REQUIRED, contact support.
+        '503': {description: Deletion or account verification unavailable. After a timeout check status before deciding whether to submit again.}
   /api/v1/assets/bulk-delete:
     post:
       summary: Session bulk permanent asset deletion
       security: [{sessionCookie: []}]
       parameters:
+        - $ref: '#/components/parameters/ActionSession'
         - in: header
           name: X-CSRF-Token
           required: true
           schema: {type: string}
-      description: Requires organization admin and CSRF. Accepts only explicit IDs, with the same per-asset results and retry guidance as the credential route.
+      description: >-
+        Requires organization admin and CSRF. Include exactly one action_version from the
+        session list or detail for each distinct reviewed asset ID, all from the same login.
+        The server checks the selection before starting and each asset again during deletion.
+        Inspect every result, including per-item STALE_ACTION errors. After a lost reply,
+        check status before deciding whether to submit again.
       requestBody:
-        $ref: '#/paths/~1api~1assets~1bulk-delete/post/requestBody'
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [asset_ids, action_versions]
+              properties:
+                asset_ids:
+                  $ref: '#/paths/~1api~1assets~1bulk-delete/post/requestBody/content/application~1json/schema/properties/asset_ids'
+                action_versions:
+                  type: object
+                  minProperties: 1
+                  maxProperties: 100
+                  propertyNames: {pattern: '^[1-9][0-9]*$'}
+                  additionalProperties: {$ref: '#/components/schemas/ActionProof'}
+            example:
+              asset_ids: [123]
+              action_versions: {'123': 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'}
       responses:
         '200':
           $ref: '#/paths/~1api~1assets~1bulk-delete/post/responses/200'
         '400': {description: Invalid body or selection; no mutations}
         '403': {description: Missing admin authority or invalid CSRF token}
+        '409': {description: STALE_ACTION before deletion began. Reload and review the selection before submitting again.}
         '413': {description: Body exceeds 8192 bytes; no mutations}
+        '503': {description: "Could not verify the account or selection, or deletion is unavailable."}
   /api/v1/projects/{project_id}/upload:
     post:
       summary: Upload an asset using a dashboard session
       operationId: uploadSessionAsset
-      description: Requires an authenticated organization session, project ownership, upload capability and CSRF token. Uses the same upload modes, multipart ordering and acknowledgment as POST /api/upload. The dashboard routes files up to 80 MiB through the application host and larger files through its configured upload host. Original-file errors may contain a retained asset_id. Check status before retrying an uncertain upload.
+      description: >-
+        Requires an authenticated organization session, project ownership, upload capability and CSRF token.
+        For the default upload_project_id, use action_versions.upload from GET /api/v1/dashboard as
+        X-Action-Version. For other projects, use upload_action_version on the matching projects[]
+        row from GET /api/v1/projects/{project_id}. Send X-Action-Session from that same response.
+        Uses the same upload modes, multipart ordering and acknowledgment as POST /api/upload.
+        The dashboard routes files up to 80 MiB through the application host and larger files through
+        its configured upload host. Original-file errors may contain a retained asset_id.
+        Check status before retrying an uncertain upload.
       security: [{sessionCookie: []}]
       servers:
         - url: https://kompressr.com
@@ -248,6 +296,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectID'
         - $ref: '#/paths/~1api~1upload/post/parameters/0'
+        - $ref: '#/components/parameters/ActionSession'
+        - $ref: '#/components/parameters/ActionVersion'
         - in: header
           name: X-CSRF-Token
           required: true
@@ -258,12 +308,20 @@ paths:
         '200': {$ref: '#/paths/~1api~1upload/post/responses/200'}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
-        '403': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/paths/~1api~1upload/post/responses/403'}
         '404': {$ref: '#/components/responses/Error'}
+        '409':
+          description: >-
+            STALE_ACTION means the session, project or upload policy changed. Reconcile any
+            returned asset_id first. Reload and review the project before another deliberate submission.
+            The storage, legacy review and retirement conflicts from POST /api/upload also apply.
+          content:
+            application/json:
+              schema: {$ref: '#/components/responses/Error/content/application~1json/schema'}
         '413': {$ref: '#/components/responses/Error'}
-        '429': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/paths/~1api~1upload/post/responses/429'}
         '500': {$ref: '#/components/responses/Error'}
-        '503': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/paths/~1api~1upload/post/responses/503'}
   /api/upload:
     post:
       servers:
@@ -271,7 +329,22 @@ paths:
           description: Production upload bodies
       summary: Upload an asset
       operationId: uploadAsset
-      description: Put all multipart options before the file part; fields after the file are not read. Normal upload acceptance is not readiness; passthrough succeeds with processed status and passthrough true; save the asset ID and check status before sharing the current processed URL. You can reupload immediately after deletion. The new asset has a new ID and can reuse the same URL. A pending deletion alone does not prevent reupload. Normal permissions, plan limits, and service availability still apply.
+      description: >-
+        Put all multipart options before the file. Optimized image uploads return 400 for any later part.
+        Save the asset ID and check status before sharing the processed URL. Optimized uploads are accepted
+        asynchronously. Stored originals return processed status with passthrough true.
+        Public Store original files receive a cdn_url only after storage succeeds. Existing public
+        links remain valid for active files. Uploading identical bytes with the same project,
+        identity and visibility reuses the active stored file and its first URL. Reuploading a
+        public stored original after deletion creates a new asset ID and a fresh URL.
+        Always use the returned URL. An optimized reupload can reuse its previous URL.
+        Plan, access, storage and bandwidth rules still apply.
+        Paid optimized uploads and URL Prepend share organization-wide rolling minute, hour and day
+        windows, with separate video and non-video limits. Each submitted item can use a slot even if
+        later rejected or reused. Preflight and status reads do not take a slot. Video duration limits
+        still apply. The 30-day trial allows 100 image uploads across all projects and clients combined.
+        A new committed upload counts even if it fails or is deleted. Reusing the same row adds nothing.
+        New website optimization requires a paid plan. Never replay an uncertain upload automatically.
       security:
         - bearerAuth: []
       parameters:
@@ -280,11 +353,15 @@ paths:
           required: false
           schema: {type: boolean, default: false}
           description: >-
-            Set to true to store the file exactly as uploaded using zero optimization credits.
+            Set to true to store the file exactly as uploaded without optimization, using the separate original-upload rate limits.
             False or omission selects optimization. Available on Pro, Growth, Platform and Enterprise,
             with default limits of 250, 500, 1024 and 2048 MiB per file respectively.
             One MiB is 1048576 bytes. Your account may have custom limits.
             Any file type is supported, including empty files. File contents are stored without inspection.
+            Delivery URLs use the lowercase final extension (1–32 ASCII letters or digits) before
+            the first "?" or "#" in the filename. For example, report.pdf?draft gets a .pdf URL.
+            If the filename has no extension matching that rule, the URL ends in .bin. Identical bytes in the same project, identity
+            and visibility reuse the active upload's asset and extension. Always use the returned URL.
             Scoped keys restricted by allowed_asset_types require File type 11.
             Send this query parameter once with the literal value true or false. Repeated parameters,
             other values and multipart passthrough fields return 400. Optimization options are ignored.
@@ -313,6 +390,19 @@ paths:
                   type: string
                   description: JSON object with up to 5 scalar fields; encoded JSON at most 4096 UTF-8 bytes, trimmed keys at most 64 bytes and string values at most 512 bytes. Send before the file part.
                   example: '{"external_id":"asset_123","owner_id":"user_456"}'
+                output_format:
+                  type: string
+                  enum: [webp, avif, both]
+                  default: webp
+                  description: Optimized still images only. AVIF and both require Pro or above. Both files must finish before the asset is ready. GIFs pass through without image options.
+                max_width:
+                  type: integer
+                  minimum: 1
+                  description: Maximum output width in pixels. Defaults to your plan width. Send before the file.
+                max_height:
+                  type: integer
+                  minimum: 1
+                  description: Maximum output height in pixels. Defaults to your plan height. The image fits both bounds proportionally, without cropping or enlargement. Values above your plan limits return 400.
                 kmp-quality:
                   type: string
                   enum: [480p, 720p, 1080p, 4k]
@@ -343,7 +433,7 @@ paths:
                       asset_type: file
                       original_name: archive.zip
                       original_size: 2048
-                      cdn_url: https://cdn.kompressr.com/660e8400-e29b-41d4-a716-446655440001/files/hash.bin
+                      cdn_url: https://cdn.kompressr.com/660e8400-e29b-41d4-a716-446655440001/files/hash.zip
                       data: {external_id: export_123}
                       external_id: export_123
                 emptyPrivateFile:
@@ -364,17 +454,43 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "403":
-          $ref: "#/components/responses/Error"
+          description: >-
+            Access or plan limit denied. A late refusal after storing an original can include
+            an asset_id while cleanup is pending. Save the ID and check status even on a 403.
+          content:
+            application/json:
+              schema: {$ref: '#/components/responses/Error/content/application~1json/schema'}
+              example: {success: false, code: LIMIT_EXCEEDED, error: Storage limit reached., asset_id: 124, data: {asset_id: 124}}
+        "409":
+          description: >-
+            For ASSET_STORAGE_UNRESOLVED check status while storage is reconciled. For
+            ASSET_LEGACY_REVIEW_REQUIRED contact support. ASSET_RETIRED means deletion won the
+            race. STALE_ACTION means the project or upload policy changed during transfer.
+            Review current settings and check any returned ID before deciding whether to start a new upload.
+            For an unrecognized conflict inspect current state before taking action.
+          content:
+            application/json:
+              schema: {$ref: '#/components/responses/Error/content/application~1json/schema'}
         "413":
           $ref: "#/components/responses/Error"
         "429":
-          $ref: "#/components/responses/Error"
+          description: A rate window is exhausted. Wait for Retry-After when present.
+          headers:
+            Retry-After: {description: Seconds to wait., schema: {type: integer, minimum: 1}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/responses/Error/content/application~1json/schema'}
         "401":
           $ref: "#/components/responses/Error"
         "500":
           $ref: "#/components/responses/Error"
         "503":
-          description: The upload service is temporarily unavailable or could not confirm storage. Retain any returned asset_id and check its status before retrying.
+          description: >-
+            Admission is temporarily unavailable or storage could not be confirmed. When the limiter
+            is unavailable new submissions pause for 60 seconds. Save any asset_id and check status
+            before retrying. A delay alone cannot resolve an uncertain write.
+          headers:
+            Retry-After: {description: Suggested delay in seconds when supplied., schema: {type: integer, minimum: 1}}
           content:
             application/json:
               schema:
@@ -426,9 +542,8 @@ paths:
                   default: 3600
                 variant:
                   type: string
-                  enum: [webp, avif]
-                  default: webp
-                  description: Variant to sign. Omit for original File bytes. The legacy default webp selects the primary object for every type, including File. Use avif only when the private image asset has an AVIF variant. Private File signatures authorize GET and range requests. Private HEAD returns 404.
+                  enum: [webp, avif, original]
+                  description: Variant to sign. Omit to sign the primary object, including an AVIF-only upload or original File bytes. A WebP-only or AVIF-only image supports only its own format. Use original for the retained source of an optimized upload, even before optimization finishes. Passthrough File signatures authorize GET and range requests and return 404 for HEAD.
       responses:
         "200":
           description: Private URL generated.
@@ -446,7 +561,7 @@ paths:
                         type: integer
                       variant:
                         type: string
-                        enum: [webp, avif]
+                        enum: [webp, avif, original]
                       private_url:
                         type: string
                         format: uri
@@ -787,6 +902,18 @@ components:
       scheme: bearer
       description: Project/master upload keys and user-scoped upload keys. User-scoped keys require the explicit scope for each operation, including opt-in delete, and are restricted to their upload identity, visibility, and asset types.
   parameters:
+    ActionSession:
+      name: X-Action-Session
+      in: header
+      required: true
+      description: Copy the X-Action-Session response header from the authenticated read the user reviewed. Missing or stale comparisons return 409 STALE_ACTION. Never refresh and replay a write automatically.
+      schema: {$ref: '#/components/schemas/ActionProof'}
+    ActionVersion:
+      name: X-Action-Version
+      in: header
+      required: true
+      description: Use the operation-specific comparison value from that same reviewed read.
+      schema: {$ref: '#/components/schemas/ActionProof'}
     AssetID:
       name: asset_id
       in: path
@@ -836,13 +963,17 @@ components:
                 properties:
                   asset_id: {type: integer}
   schemas:
+    ActionProof:
+      type: string
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      description: Opaque comparison value. The session and CSRF requirements still apply.
     AssetListResponse:
       type: object
       required: [data, page, limit, total]
       properties:
         data:
           type: array
-          description: Lightweight records; delivery/accounting/failure fields are omitted and storage_credited_mb is 0. Use the detail endpoint to resolve those values.
+          description: Lightweight records omit delivery, accounting, failure and storage_credited_bytes fields. storage_credited_mb is 0. Use the detail endpoint to resolve those values.
           items: {$ref: '#/components/schemas/AssetDeletionState'}
         page: {type: integer, minimum: 1}
         limit: {type: integer, minimum: 1}
@@ -904,7 +1035,12 @@ components:
         storage_credited_mb:
           type: integer
           minimum: 0
-          description: Recorded storage usage released for this asset, not a cash refund. List entries always return 0; inspect detail for recorded credits. Credits follow physical removal and may lag acceptance; shared originals remain charged until no longer needed.
+          description: Legacy whole-MiB storage credit. Lists always return 0. Use asset detail for recorded credits. Do not infer exact bytes from this rounded value.
+        storage_credited_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Exact storage capacity credited after physical cleanup, when known. Zero means no bytes credited yet. Omitted on lists and when historical byte counts are unavailable. Credits can lag removal. Shared originals remain charged until the last owner releases them. This field has no cash value.
         accounting_status:
           type: string
           enum: [pending, settled, unavailable]
@@ -1166,10 +1302,11 @@ components:
             cdn_url:
               type: string
               format: uri
+              description: Use the returned delivery URL. For public Store original files it appears only after successful storage and changes on reupload after deletion.
             cdn_url_avif:
               type: string
               format: uri
-              description: Public AVIF URL for an active public image with a confirmed stored rendition.
+              description: Public URL of a confirmed secondary AVIF. An AVIF-only upload returns its primary URL in cdn_url.
             avif_size:
               type: integer
               minimum: 1
@@ -1196,6 +1333,20 @@ components:
               $ref: "#/components/schemas/CustomerData"
             external_id:
               type: string
+            original_available:
+              type: boolean
+              description: The retained source of an optimized upload is available independently of optimization status.
+            original_url:
+              type: string
+              format: uri
+              description: Shareable CDN download link for the retained source of a public optimized upload.
+            original_private_url:
+              type: string
+              format: uri
+              description: Expiring download link for the retained source of a private optimized upload.
+            original_private_url_expires_at:
+              type: string
+              format: date-time
             original_name:
               type: string
             original_size:
@@ -1236,14 +1387,22 @@ components:
         cdn_url:
           type: string
           format: uri
+          description: Use the returned delivery URL. For public Store original files it appears only after successful storage and changes on reupload after deletion.
         cdn_url_avif:
           type: string
           format: uri
-          description: Public AVIF URL for an active public image with a confirmed stored rendition.
+          description: Public URL of a confirmed secondary AVIF. An AVIF-only upload returns its primary URL in cdn_url.
         avif_size:
           type: integer
           minimum: 1
           description: Size in bytes of the confirmed rendition at cdn_url_avif.
+        original_available:
+          type: boolean
+          description: The retained source of an optimized upload is available. For private files, request variant original from the private URL endpoint.
+        original_url:
+          type: string
+          format: uri
+          description: Shareable CDN download link for the retained source of a public optimized upload.
         original_name:
           type: string
           description: Optional upload filename. Existing records may omit empty or unavailable names.

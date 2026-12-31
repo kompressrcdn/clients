@@ -31,9 +31,18 @@ public final class Models {
         @Override public String toString() { return "UploadAsset[id=" + id + ", status=" + status + "]"; }
     }
     /** Accepted upload with optional rendition metrics for a reused asset. */
-    public record UploadReceipt(UploadAccepted upload, Long kompressdSize, Double savingsPercent, String outputFormat, Long avifSize) {}
+    public record UploadReceipt(UploadAccepted upload, Long kompressdSize, Double savingsPercent, String outputFormat, Long avifSize,
+        Boolean originalAvailable, String originalUrl, String originalPrivateUrl, String originalPrivateUrlExpiresAt) {
+        public UploadReceipt(UploadAccepted upload, Long kompressdSize, Double savingsPercent, String outputFormat, Long avifSize) {
+            this(upload, kompressdSize, savingsPercent, outputFormat, avifSize, null, null, null, null);
+        }
+        @Override public String toString() { return "UploadReceipt[upload=" + upload + "]"; }
+    }
     /** Upload status with the size of the optional public AVIF rendition. */
-    public record UploadStatus(UploadAsset asset, Long avifSize) {}
+    public record UploadStatus(UploadAsset asset, Long avifSize, Boolean originalAvailable, String originalUrl) {
+        public UploadStatus(UploadAsset asset, Long avifSize) { this(asset, avifSize, null, null); }
+        @Override public String toString() { return "UploadStatus[asset=" + asset + "]"; }
+    }
     public record PrivateUrl(long assetId, String variant, String privateUrl, String expiresAt, int expiresIn) {
         @Override public String toString() { return "PrivateUrl[assetId=" + assetId + ", variant=" + variant + "]"; }
     }
@@ -43,7 +52,14 @@ public final class Models {
     public record Failure(String code, String message, String at) {}
     public record AssetState(long id, String projectId, long kind, String source, long processingStatus,
         String deletionStatus, long storageCreditedMb, String deletionRequestedAt,
-        String accountingStatus, Failure lastFailure) {}
+        String accountingStatus, Failure lastFailure, Long storageCreditedBytes) {
+        public AssetState(long id, String projectId, long kind, String source, long processingStatus,
+            String deletionStatus, long storageCreditedMb, String deletionRequestedAt,
+            String accountingStatus, Failure lastFailure) {
+            this(id, projectId, kind, source, processingStatus, deletionStatus, storageCreditedMb,
+                deletionRequestedAt, accountingStatus, lastFailure, null);
+        }
+    }
     public record BulkItem(long id, int status, boolean accepted, AssetState state, String code, String error) {}
     public record Counts(int total, int accepted, int failed) {}
     public record BulkDeletion(List<BulkItem> results, Counts counts) {

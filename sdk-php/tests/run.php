@@ -170,12 +170,64 @@ try {
         $server = new FixtureServer([['json' => ['success' => true, 'data' => $private]], ['json' => ['success' => true, 'data' => $link]]]);
         $c = $server->client(); check($c->waitUntilReady(42)['visibility'] === 'private'); check($c->generatePrivateUrl(42, ['expiresIn' => 60]) === $link);
         check(json_decode($server->requests()[1]['body'], true) === ['expires_in' => 60]);
-        foreach ([null, 'avif', 'webp'] as $variant) {
-            $link['variant'] = $variant ?? 'avif';
-            $server = fixtureServer(['success' => true, 'data' => $link]);
+    });
+    test('sign the primary or an explicit variant without substitution', function (): void {
+        $link = ['asset_id' => 42, 'private_url' => 'https://cdn.example/private', 'expires_at' => '2030-01-01T00:00:00Z', 'expires_in' => 3600];
+        foreach ([null, 'webp', 'avif', 'original'] as $variant) {
             $options = $variant === null ? [] : ['variant' => $variant];
-            check($server->client()->generatePrivateUrl(42, $options) === $link);
-            check(json_decode($server->requests()[0]['body'], true) === ['expires_in' => 3600] + $options);
+            $expected = $link + ['variant' => $variant ?? 'avif'];
+            $s = fixtureServer(['success' => true, 'data' => $expected]);
+            check($s->client()->generatePrivateUrl(42, $options) === $expected);
+            check(json_decode($s->requests()[0]['body'], true) === ['expires_in' => 3600] + $options);
+        }
+        foreach ([[[], 'original'], [['variant' => 'original'], 'webp'], [['variant' => 'webp'], 'avif']] as [$options, $returned]) {
+            $s = fixtureServer(['success' => true, 'data' => $link + ['variant' => $returned]]);
+            failure(fn() => $s->client()->generatePrivateUrl(42, $options), 'invalid_response', true, 42);
+            check(count($s->requests()) === 1);
+        }
+        $s = fixtureServer([]);
+        failure(fn() => $s->client()->generatePrivateUrl(42, ['variant' => 'png']), 'validation');
+        check($s->requests() === []);
+    });
+    test('retain source and rendition metadata on upload, status and list', function () use ($fixture): void {
+        $fields = ['original_available' => true, 'original_url' => 'https://cdn.example/source', 'cdn_url_avif' => 'https://cdn.example/second.avif',
+            'avif_size' => 301, 'kompressd_size' => 512, 'savings_percent' => 50, 'output_format' => 'image/webp'];
+        $row = $fixture['processed'] + $fields;
+        $s = new FixtureServer([
+            ['json' => ['success' => true, 'data' => $row]],
+            ['json' => ['success' => true, 'data' => $row]],
+            ['json' => ['success' => true, 'data' => [$row], 'page' => 1, 'limit' => 20, 'total' => 1]],
+        ]);
+        $c = $s->client();
+        foreach ([$c->uploadBytes('x', 'x.png'), $c->getUploadStatus(42), $c->listUploads()['data'][0]] as $result) {
+            foreach ($fields as $key => $value) check($result[$key] === $value, "Lost $key");
+        }
+        $private = $fixture['accepted']; unset($private['cdn_url']); $private['visibility'] = 'private';
+        $private += ['original_available' => true, 'original_private_url' => 'https://cdn.example/source?signature=fixture', 'original_private_url_expires_at' => '2030-01-01T00:00:00Z'];
+        $s = fixtureServer(['success' => true, 'data' => $private]);
+        $out = $s->client()->uploadBytes('x', 'x.png', ['visibility' => 'private']);
+        check($out['status'] === 'processing' && $out['original_available']);
+        check($out['original_private_url'] === $private['original_private_url'] && $out['original_private_url_expires_at'] === $private['original_private_url_expires_at']);
+    });
+    test('reject unsafe source links and invalid output metadata without replay', function () use ($fixture): void {
+        $base = $fixture['accepted']; unset($base['cdn_url']);
+        $url = 'https://cdn.example/source';
+        foreach ([
+            ['original_url' => 'file:///source'], ['original_url' => $url, 'visibility' => 'private'],
+            ['original_url' => $url, 'deletion_status' => 'deleting'], ['original_private_url' => $url],
+            ['original_private_url_expires_at' => '2030-01-01T00:00:00Z'],
+            ['visibility' => 'private', 'original_private_url' => 'file:///source'],
+            ['visibility' => 'private', 'original_private_url' => $url, 'deletion_status' => 'deleted'],
+            ['original_available' => 'true'], ['avif_size' => 0], ['kompressd_size' => -1], ['savings_percent' => '50'],
+        ] as $fields) {
+            $s = fixtureServer(['success' => true, 'data' => $fields + $base]);
+            failure(fn() => $s->client()->uploadBytes('x', 'x.png'), 'invalid_response', true, 42);
+            check(count($s->requests()) === 1);
+        }
+        $row = $fixture['processed']; unset($row['cdn_url']); $row['visibility'] = 'private';
+        foreach (['original_private_url' => $url, 'original_private_url_expires_at' => '2030-01-01T00:00:00Z'] as $key => $value) {
+            $s = fixtureServer(['success' => true, 'data' => $row + [$key => $value]]);
+            failure(fn() => $s->client()->getUploadStatus(42), 'invalid_response', false);
         }
     });
     test('list filters and lazy page iteration', function () use ($fixture): void {
@@ -191,10 +243,21 @@ try {
     });
     test('asset list/detail/deletion and bulk partial outcomes', function () use ($fixture): void {
         $state = $fixture['deletionAccepted']; $active = $state; $active['deletion_status'] = 'active';
-        $s = new FixtureServer([['json' => ['data' => [$active], 'page' => 1, 'limit' => 20, 'total' => 1]], ['json' => $active], ['json' => $state, 'status' => 202], ['json' => $fixture['bulkDeletion']]]);
-        $c = $s->client(); check($c->listAssets()['data'][0]['id'] === 42); check($c->getAsset(42)['deletion_status'] === 'active'); check($c->deleteAsset(42)['deletion_status'] === 'deleting');
+        $s = new FixtureServer([
+            ['json' => ['data' => [$active], 'page' => 1, 'limit' => 20, 'total' => 1]],
+            ['json' => $active],
+            ['json' => $state, 'status' => 202],
+            ['json' => $state + ['storage_credited_bytes' => 0]],
+            ['json' => $fixture['bulkDeletion']],
+        ]);
+        $c = $s->client();
+        check($c->listAssets()['data'][0]['id'] === 42);
+        $detail = $c->getAsset(42);
+        check($detail['deletion_status'] === 'active' && !array_key_exists('storage_credited_bytes', $detail));
+        check($c->deleteAsset(42)['deletion_status'] === 'deleting');
+        check($c->getAsset(42)['storage_credited_bytes'] === 0);
         $bulk = $c->bulkDeleteAssets([42, 42, 43]); check($bulk['counts'] === ['total' => 2, 'accepted' => 1, 'failed' => 1]); check($bulk['results'][1]['status'] === 404);
-        check($s->requests()[2]['line'] === 'DELETE /api/assets/42 HTTP/1.1'); check(json_decode($s->requests()[3]['body'], true)['asset_ids'] === [42, 42, 43]);
+        check($s->requests()[2]['line'] === 'DELETE /api/assets/42 HTTP/1.1'); check(json_decode($s->requests()[4]['body'], true)['asset_ids'] === [42, 42, 43]);
     });
     test('oversized Retry-After never retries before the request deadline', function () use ($fixture): void {
         $s = new FixtureServer([

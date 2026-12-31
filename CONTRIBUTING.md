@@ -13,7 +13,7 @@ The root verifier checks public content and the contract snapshot, builds/tests 
 
 For SDK-only work, run `npm --prefix sdk-js run verify`. For MCP-only work, run `npm --prefix mcp-server run install:local-sdk` followed by `npm --prefix mcp-server run verify`. Repeat installation after SDK changes. The helper supplies the local SDK without changing MCP's registry dependency or lockfile.
 
-Run the root verifier after editing files shipped in the SDK. It tests the packed local SDK even when its version differs from MCP's published pin. The override lives in the isolated install and test consumer. When updating MCP's pin to a published SDK version, run `node scripts/update-sdk-integrity.mjs` to read that version's checksum from npm. Use `npm --prefix mcp-server ci --ignore-scripts` and `npm --prefix mcp-server run verify -- --registry` to test the published dependency that MCP will ship with. Keep tarballs, workspace links and filesystem dependencies out of release metadata.
+Run the root verifier after editing files shipped in the SDK. It tests the packed local SDK even when its version differs from MCP's published pin. The override lives in the isolated install and test consumer. The consumer checks both installed tarballs against their local builds. When updating MCP's pin to a published SDK version, run `node scripts/update-sdk-integrity.mjs` to read that version's checksum from npm. Use `npm --prefix mcp-server ci --ignore-scripts` and `npm --prefix mcp-server run verify -- --registry` to test the published dependency that MCP will ship with. Keep tarballs, workspace links and filesystem dependencies out of release metadata.
 
 ## Additional SDKs
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Use keyed struct literals for `UploadReceipt`, `UploadStatus` and `AssetState` to accommodate the new exported fields.
+- Show when the retained source is available, independently of optimized output readiness. Use its public URL or request a private link with the `original` variant.
+- Check that private links match the requested variant. Omitting the variant continues to sign the primary file.
+- Report exact storage credits in bytes when available, preserving the legacy rounded value.
+
 ## 0.3.0
 
 - Expose output format, sizes, and additional delivery URLs in upload results when the server provides them.

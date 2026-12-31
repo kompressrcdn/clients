@@ -50,7 +50,9 @@ Except the iterator, each method returns `(result, error)`. IDs are `int64` rest
 
 `WaitOptions` contains `Timeout` (default two minutes) and `PollInterval` (default two seconds, maximum 30 seconds). Ready public assets require a public URL; ready private assets must support signing. Failed, unprocessable or unknown processing returns `PROCESSING_FAILED`; inactive deletion returns `ASSET_DELETED`. A stopped wait returns `WAIT_TIMEOUT`/`WAIT_CANCELLED` and retains the asset ID. It never signs or uploads automatically.
 
-`PrivateURLOptions` embeds `RequestOptions`, with `ExpiresIn` (default 3600; 60–604800 seconds) and `Variant` (empty signs the primary, or select `webp` or `avif`). `PrivateURL` contains `AssetID`, `Variant`, `PrivateURL`, `ExpiresAt`, and `ExpiresIn`. Signing requires a processed private asset and appropriate permission.
+`PrivateURLOptions` embeds `RequestOptions`, with `ExpiresIn` (default 3600; 60–604800 seconds) and optional `Variant`. `PrivateURL` contains `AssetID`, `Variant`, `PrivateURL`, `ExpiresAt`, and `ExpiresIn`. Leave `Variant` empty to sign the processed primary file, including an AVIF-only image or a Store original file. Request `webp` or `avif` explicitly only for an available rendition. If an optimized upload reports `OriginalAvailable` set to true, use `original` to sign the retained source, even while processing. Authorize the viewer before sharing any private link.
+
+The `WithRenditions` methods expose `OriginalAvailable` and any public `OriginalURL` on both `UploadReceipt` and `UploadStatus`. Private receipts can include `OriginalPrivateURL` and `OriginalPrivateURLExpiresAt`. Status and lists omit signed source links. `CDNURL` identifies the public primary, including an AVIF-only image. A second AVIF uses `CDNURLAVIF` and `AVIFSize` in bytes. Receipts for already processed files may include `OutputFormat` and the optional pointers `KompressdSize` and `SavingsPercent`. Status keeps its existing numeric fields.
 
 ## Listing and deletion
 
@@ -71,7 +73,9 @@ for asset, err := range files.IterateUploads(ctx, kompressr.UploadFilters{
 
 Every page has a finite request budget; pagination is not a snapshot while records change. The iterator rejects mismatched pages or more rows than the reported limit.
 
-`AssetState` contains `ID`, `ProjectID`, `Kind`, `Source`, `ProcessingStatus`, `DeletionStatus`, `StorageCreditedMB`, optional deletion/accounting state and `LastFailure`. It is a lifecycle record, without upload URLs or metadata. List credits are zero; inspect detail for recorded credits.
+`AssetState` contains `ID`, `ProjectID`, `Kind`, `Source`, `ProcessingStatus`, `DeletionStatus`, `StorageCreditedMB`, optional deletion/accounting state and `LastFailure`. It is a lifecycle record, without upload URLs or metadata.
+
+Asset detail includes `StorageCreditedBytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `StorageCreditedMB` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 `BulkDeletion.Results` contains ordered `DeletionResult` entries with `ID`, HTTP `Status`, `Accepted`, optional `State`, `Code` and `Error`. `Counts` includes total, accepted and failed. Duplicate input IDs count toward the 100-input limit; expected results deduplicate in first-seen order. Acceptance does not certify cache removal. There is no delete-by-URL, automatic batch expansion, restore or cancel operation.
 
@@ -126,7 +130,11 @@ flag := true
 accepted, err := files.UploadFile(ctx, "archive.zip", kompressr.UploadOptions{Passthrough: &flag})
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 
