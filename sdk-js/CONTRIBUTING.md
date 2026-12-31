@@ -9,7 +9,7 @@ npm run verify
 
 Verification builds ESM/CommonJS outputs, checks TypeScript, runs local HTTP regressions and validates installed package imports, declarations and executable examples. It requires no live account.
 
-From the repository root, run `node scripts/verify.mjs` after editing shipped SDK files. It checks the MCP integration with the packed local SDK. MCP's lockfile records the published dependency and is refreshed from npm when the pin advances to a published version.
+From the repository root, run `node scripts/verify.mjs` after editing shipped SDK files. It checks the MCP integration with the packed local SDK. MCP's lockfile pins an exact npm version. For joint SDK and MCP changes, see the [repository contribution guide](https://github.com/kompressrcdn/clients/blob/main/CONTRIBUTING.md#js-sdk-and-mcp).
 
 After building, optional memory checks are `node scripts/verify-large-file.mjs` for a file-backed upload and `node --expose-gc scripts/verify-bytes-memory.mjs` for bytes-input allocation. Both use local fixtures; neither is a service load test.
 

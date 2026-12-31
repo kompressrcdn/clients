@@ -1,4 +1,6 @@
+import base64
 import copy
+import hashlib
 import io
 import json
 import os
@@ -211,6 +213,20 @@ class ReleaseTests(unittest.TestCase):
                 ('npm', 'pack', '--ignore-scripts', '--pack-destination', str(self.directory)),
             ])
             dependency.assert_not_called()
+
+    def test_joint_release_checks_the_sdk_archive_before_publication(self):
+        version = '1.3.0'
+        archive = self.directory / f'kompressr-sdk-{version}.tgz'
+        archive.write_bytes(b'abc')
+        integrity = 'sha512-' + base64.b64encode(hashlib.sha512(b'abc').digest()).decode()
+        pin = {'version': version, 'integrity': integrity}
+        lock = {'packages': {'node_modules/@kompressr/sdk': pin}}
+        with patch.object(r, 'run'), patch.object(r, 'read_json', return_value=lock), patch.object(r, 'registry') as registry:
+            r.build('sdk-js', version, self.directory)
+            archive.write_bytes(b'different package')
+            with self.assertRaisesRegex(RuntimeError, 'SDK archive differs'):
+                r.build('sdk-js', version, self.directory)
+            registry.assert_not_called()
 
     def test_mcp_release_checks_public_pin_before_building(self):
         with patch.object(r, 'run') as run, patch.object(r, 'sdk_dependency', side_effect=RuntimeError('unpublished')):

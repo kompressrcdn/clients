@@ -7,8 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const registry = 'https://registry.npmjs.org';
 
-// A local SDK build is installed through the disposable consumer only.
-// The committed dependency always identifies a published npm artifact.
+// Refresh an existing registry pin only from the matching public npm artifact.
 export function sdkIntegrity(published, entry) {
   assert.equal(published.name, '@kompressr/sdk');
   assert.equal(published.version, entry.version);
