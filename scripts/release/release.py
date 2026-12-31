@@ -706,10 +706,13 @@ def compare_zip(expected, actual):
 
 def verify_public(key, directory, record):
     version = record['version']
+    description = key + ' registry metadata'
+    if key == 'php':
+        description += ('; check the Packagist push webhook on the PHP mirror (application/json) '
+                        f'and redeliver the v{version} tag push')
     # NuGet validates and signs accepted uploads asynchronously before download.
     # Poll for roughly 30 minutes; the consumer job has a hard 45-minute limit.
-    data = wait_for(lambda: registry(key, version), key + ' registry metadata',
-                    attempts=91 if key == 'dotnet' else 30)
+    data = wait_for(lambda: registry(key, version), description, attempts=91 if key == 'dotnet' else 30)
     if key in KEYS[:2]:
         raw = request(data['dist']['tarball'])
         expected = next(directory.glob('*.tgz')).read_bytes()
@@ -811,6 +814,23 @@ def receipt(key, directory):
             output('fresh', 'true')
 
 
+def should_mark_latest(key, version):
+    if key != 'sdk-js':
+        return False
+    # A recovered draft can predate a newer, already published JavaScript SDK.
+    latest = github('releases/latest', missing=True)
+    if latest is None:
+        return True
+    name = latest.get('tag_name')
+    require(isinstance(name, str) and name, 'Missing GitHub Latest tag')
+    prefix = tag(key, '')
+    if not name.startswith(prefix):
+        return True
+    current = name.removeprefix(prefix)
+    require(STABLE.fullmatch(current), 'Unexpected JavaScript SDK Latest tag')
+    return tuple(map(int, version.split('.'))) > tuple(map(int, current.split('.')))
+
+
 def finish(key, directory):
     record = authenticated(key, directory)
     require(complete(directory, record), 'Authenticated consumer completion required')
@@ -828,7 +848,8 @@ def finish(key, directory):
                 gh('release', 'upload', tag(key, version), str(directory / 'published.intoto.jsonl'))
             gh('release', 'upload', tag(key, version), str(directory / 'published.json'))
     if release(key, version)['draft']:
-        gh('release', 'edit', tag(key, version), '--draft=false', '--latest=false')
+        latest = '--latest=true' if should_mark_latest(key, version) else '--latest=false'
+        gh('release', 'edit', tag(key, version), '--draft=false', latest)
     # The settings endpoint requires Administration:read, which GITHUB_TOKEN
     # deliberately lacks. Check the public release property instead.
     require(release(key, version).get('immutable') is True, 'GitHub release is not immutable; stop and reconcile before registry admission')
