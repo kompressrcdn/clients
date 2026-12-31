@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- Omit `variant` to sign the processed primary, including AVIF-only images. Request `original` to sign a retained source after authorizing the viewer.
+- Distinguish primary readiness from retained source availability in upload and status results.
+- Report exact storage credits in bytes when the API provides them.
+
 ## 2.1.0
 
 - Add the optional `passthrough` setting to `upload_asset` for storing original files without optimization.

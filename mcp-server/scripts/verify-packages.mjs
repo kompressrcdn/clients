@@ -54,7 +54,11 @@ try {
   assert.equal(installedSDK.integrity, expectedSDK.integrity);
   assert.equal(installedSDK.version, expectedSDK.version);
   assert.equal(installedSDK.version, sdkPack?.version ?? manifest.dependencies['@kompressr/sdk']);
-  if (fromRegistry) assert.equal(installedSDK.resolved, expectedSDK.resolved);
+  assert.equal(installedSDK.resolved, fromRegistry ? expectedSDK.resolved : 'file:' + sdkPack.filename);
+  const installedMCP = installed['node_modules/' + mcpPack.name];
+  assert.equal(installedMCP.version, mcpPack.version);
+  assert.equal(installedMCP.integrity, mcpPack.integrity);
+  assert.equal(installedMCP.resolved, 'file:' + mcpPack.filename);
   const recipeContent = readFileSync(new URL('../../skills/kompressr/references/mcp.md', import.meta.url), 'utf8');
   const sample = recipeContent.split('## Upload without optimization', 2)[1];
   const originalArgs = JSON.parse(sample.match(new RegExp('\x60\x60\x60json\\n([^\\n]+)'))[1]);
@@ -80,8 +84,15 @@ try {
   const apiOrigin=await endpoint(async(request,response)=>{
     assert.equal(request.headers.authorization,'Bearer fixture-artifact');
     if(request.url==='/api/upload/42/status'){polls++;response.end(JSON.stringify({success:true,data:asset}));}
+    else if(request.url==='/api/upload/44/private-url'&&request.method==='POST'){
+      const chunks=[];for await(const chunk of request)chunks.push(chunk);
+      const body=JSON.parse(Buffer.concat(chunks).toString());
+      const variant=Object.hasOwn(body,'variant')?body.variant:'avif';
+      assert(['avif','webp','original'].includes(variant));
+      response.end(JSON.stringify({success:true,data:{asset_id:44,variant,private_url:'https://cdn.example/private?s=fixture',expires_at:'2030-01-01T00:00:00Z',expires_in:body.expires_in}}));
+    }
     else if(request.url==='/api/assets/42'&&request.method==='DELETE'){deletion++;response.writeHead(202);response.end(JSON.stringify(state));}
-    else if(request.url==='/api/assets/42')response.end(JSON.stringify({...state,deletion_status:'deleted',storage_credited_mb:1}));
+    else if(request.url==='/api/assets/42')response.end(JSON.stringify({...state,deletion_status:'deleted',storage_credited_mb:1,storage_credited_bytes:8192}));
     else{response.writeHead(404);response.end('{}');}
   });
   const file=join(directory,'fixture.png');writeFileSync(file,'abc');
@@ -101,8 +112,13 @@ try{
  assert.equal(original.isError,undefined);assert.equal(original.structuredContent.asset_id,43);
  assert.equal(original.structuredContent.visibility,'private');assert.equal(original.structuredContent.ready,true);
  const ready=await client.callTool({name:'wait_for_asset',arguments:{asset_id:42,timeout_ms:1000}});assert.equal(ready.structuredContent.cdn_url,'https://cdn.example/ready.webp');
+ for(const variant of [undefined,'original','webp','avif']){
+   const signed=await client.callTool({name:'generate_private_url',arguments:{asset_id:44,variant}});
+   assert.equal(signed.structuredContent.variant,variant??'avif');
+ }
  const deleted=await client.callTool({name:'delete_asset',arguments:{asset_id:42}});assert.equal(deleted.structuredContent.deletion_status,'deleting');
  const progress=await client.callTool({name:'get_asset_deletion_status',arguments:{asset_id:42}});assert.equal(progress.structuredContent.deletion_status,'deleted');
+ assert.equal(progress.structuredContent.storage_credited_bytes,8192);
  assert(!stderr.includes('fixture-artifact'));
 }finally{await client.close();}
 `;
@@ -111,7 +127,7 @@ try{
   let output='';child.stdout.on('data',chunk=>{output+=chunk;});child.stderr.on('data',chunk=>{output+=chunk;});
   const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve);});
   assert.equal(code,0,output);assert.equal(uploads,2);assert.equal(polls,1);assert.equal(deletion,1);
-  console.log('Packed SDK/MCP verified in an isolated npm consumer: stdio handshake, schemas, upload/readiness and permanent deletion/progress over separate HTTP origins.');
+  console.log('Packed SDK/MCP verified in an isolated npm consumer: stdio handshake, schemas, upload/readiness, private variants and permanent deletion/progress over separate HTTP origins.');
   console.log(`Verified ${fromRegistry ? 'registry' : 'local'} SDK ${installedSDK.version} integrity: ${installedSDK.integrity}`);
 }finally{
   await Promise.all(servers.map(server=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);})));rmSync(directory,{recursive:true,force:true});

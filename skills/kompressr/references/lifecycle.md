@@ -10,7 +10,9 @@
 
 A `processed` response missing a public URL or private signing readiness is invalid, not permission to construct a URL. Upload status uses named states; managed-asset records also expose numeric `processing_status`. Use the correct response shape.
 
-Private signing readiness comes from the status/readiness response, not an assumed field on upload acceptance. For original uploads omit the signing variant; there are no AVIF or optimized variants. Preserve the returned delivery URL unchanged and do not derive it from the filename.
+Check primary signing readiness on the status response. For Store original uploads, omit the signing variant. For optimized uploads, omit it to sign the processed primary, including AVIF-only output. To access a retained source, check `original_available` and use its public `original_url` or request a private link with `variant=original` after authorization. Source availability does not establish processing readiness.
+
+Retained source support starts with JS 1.3.0, the six other SDKs at 0.4.0, and MCP 2.2.0. In Go, call `GetUploadStatusWithRenditions` and check `status.OriginalAvailable != nil && *status.OriginalAvailable`. In Java, call `getUploadStatusWithRenditions` and check `Boolean.TRUE.equals(status.originalAvailable())`. Preserve the returned delivery URL unchanged and do not derive it from the filename.
 
 ## Identifiers
 
@@ -62,8 +64,8 @@ Delete by numeric asset ID. Acceptance means background removal was requested. `
 
 Bulk deletion accepts 1–100 explicitly selected IDs. Inspect every `results[].accepted` and failure count even under HTTP 200. Resolve failed items before retrying. Deletion requires its own permission.
 
-A GET cannot restore deleted upload bytes. Deliberate reupload creates a new asset ID and may reuse its delivery URL. URL-prepend content can regenerate from an available origin. Deleting an old ID does not target a replacement with a new ID.
+A GET cannot restore deleted upload bytes. A deliberate reupload creates a new asset ID. Optimized uploads may reuse the URL. Public Store original uploads get a fresh URL after deletion. Always use the returned URL. URL-prepend content can regenerate from an available origin. Deleting an old ID does not target a replacement with a new ID.
 
-Storage credit follows recorded removal; shared stored content can count while another asset uses it. Historical bandwidth and processing are not undone. Recorded MB storage credit is not money refunded.
+Storage credit follows recorded removal; shared stored content can count while another asset uses it. Historical bandwidth and processing are not undone. Use `storage_credited_bytes` on the asset detail when present, including zero. The field is absent before deletion is requested and can be missing on historical records. The legacy MB field is rounded. Neither field represents a cash refund.
 
 Full behavior: [cross-language contract](https://github.com/kompressrcdn/clients/blob/main/contracts/sdk-behavior.md), [HTTP schemas](https://github.com/kompressrcdn/clients/blob/main/contracts/kompressr-api.yaml).

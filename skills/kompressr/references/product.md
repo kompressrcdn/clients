@@ -27,7 +27,7 @@ CDN caching reduces repeated work and places delivery closer to visitors. Actual
 | File family | Supported capability | Integration consideration |
 | --- | --- | --- |
 | Images | Compression, WebP/AVIF output and plan-dependent generated sizes | Inspect visual quality; AVIF and responsive sizes depend on plan and variant availability |
-| Video | Web-oriented transcoding with supported quality choices | Processing is asynchronous; duration, resolution and processing allowances matter |
+| Video | Web-oriented transcoding with supported quality choices | Processing is asynchronous; duration, resolution and rate limits matter |
 | PDFs | Optimize document content and embedded images | Check page limits and verify representative text, links and images |
 | Fonts | Optimize/convert supported web-font inputs to WOFF2 | Test the actual stylesheet, font URLs and browser rendering |
 | CSS, JavaScript, HTML, JSON, XML, SVG | Supported minification/optimization | Changed bytes can invalidate integrity hashes; test application behavior and linked resources |
@@ -61,7 +61,7 @@ These are capability-based reasons to consider Kompressr. Do not claim that it i
 
 ## Understand usage and cost
 
-For optimized uploads, storage includes originals and generated versions. Original uploads retain one copy without optimization credits; storage and bandwidth remain metered. For URL-prepend files, the original remains on your host and Kompressr stores generated copies. Bandwidth measures delivered data. Processing allowances apply to optimization; both upload modes retain their applicable rate, file-size and upload limits. Generated variants are grouped with their file for the fair-use accounting described by the service.
+For optimized uploads, storage includes originals and generated versions. Original uploads retain one copy without optimization. Storage and bandwidth remain metered. For URL-prepend files, the original remains on your host and Kompressr stores generated copies. Bandwidth measures delivered data. Organization-wide rate windows apply to paid optimization. Both upload modes retain their applicable rate, file-size and upload limits. Generated variants are grouped with their file for the fair-use accounting described by the service.
 
 Read [pricing](https://kompressr.com/pricing) and [fair use](https://kompressr.com/fair-use) for current quotas, overages and billing rules. Do not hard-code prices or assume an API key bypasses exhausted allowances. Storage released after deletion is not a cash refund or a reversal of historical bandwidth/processing.
 

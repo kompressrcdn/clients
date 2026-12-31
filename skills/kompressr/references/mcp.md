@@ -13,7 +13,7 @@ Requires Node.js 22+. A typical host configuration supporting `mcpServers` is:
   "mcpServers": {
     "kompressr": {
       "command": "npx",
-      "args": ["-y", "@kompressr/mcp-server@2.1.0"],
+      "args": ["-y", "@kompressr/mcp-server@2.2.0"],
       "env": {
         "KOMPRESSR_API_KEY": "YOUR_SCOPED_API_KEY",
         "KOMPRESSR_PROJECT_ID": "YOUR_PROJECT_UUID"
@@ -37,11 +37,13 @@ Registry identity: `com.kompressr/kompressr`. npm package identity: `@kompressr/
 | `upload_asset` | Optimize a supported file, or request original-byte storage; preserve its returned asset ID |
 | `get_asset_status`, `wait_for_asset` | Check/wait for processing before delivery |
 | `list_assets` | List uploads accessible to the configured identity/project |
-| `generate_private_url` | Explicitly sign a private ready asset |
+| `generate_private_url` | Sign a private primary after processing or an available retained source after checking viewer access |
 | `delete_asset`, `bulk_delete_assets` | Permanently delete explicitly selected authorized assets |
 | `get_asset_deletion_status` | Inspect cleanup progress |
 
 Use the host's discovered tool schema for exact arguments; do not invent parameters from SDK method names. The MCP `list_assets` tool follows its own documented upload-list behavior; do not assume it is identical to the raw managed-asset endpoint with a similar name.
+
+In MCP 2.2.0 and later, omit `variant` to sign the primary, including an AVIF-only image. For an optimized private upload, if `get_asset_status` returns `original_available: true`, authorize the viewer and call `generate_private_url` with `{"asset_id": 42, "variant": "original"}` to access the retained source. The primary can still be processing. Keep signed URLs out of logs.
 
 ## Upload without optimization
 
