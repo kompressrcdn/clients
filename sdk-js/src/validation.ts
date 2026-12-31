@@ -46,7 +46,7 @@ function optionalFields(source: Record<string, unknown>, names: string[]): void 
   for (const name of names) if (source[name] !== undefined && typeof source[name] !== 'string') invalidResponse();
 }
 function safeUrls(source: Record<string, unknown>): void {
-  for (const key of ['cdn_url', 'cdn_url_avif', 'private_url']) {
+  for (const key of ['cdn_url', 'cdn_url_avif', 'private_url', 'original_url', 'original_private_url']) {
     if (source[key] === undefined) continue;
     const value = string(source[key]);
     try { const parsed = new URL(value); if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) invalidResponse(); }
@@ -69,10 +69,14 @@ export function upload(value: unknown, accepted = false): Omit<UploadAccepted, '
   else optionalFields(v, ['original_name']);
   string(v.asset_type);
   if (v.passthrough !== undefined && typeof v.passthrough !== 'boolean') invalidResponse();
-  optionalFields(v, ['deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at']);
+  optionalFields(v, ['deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at', 'original_private_url_expires_at']);
+  if (v.original_available !== undefined && typeof v.original_available !== 'boolean') invalidResponse();
   if (v.avif_size !== undefined && number(v.avif_size, true) < 1) invalidResponse();
   if ((v.kompressd_size !== undefined || !accepted) && number(v.kompressd_size, true) < 0) invalidResponse();
   if (v.savings_percent !== undefined || !accepted) number(v.savings_percent);
+  const signedSource = v.original_private_url !== undefined || v.original_private_url_expires_at !== undefined;
+  if (signedSource && (!accepted || visibility !== 'private' || deletion_status !== 'active')) invalidResponse();
+  if (v.original_url !== undefined && (visibility !== 'public' || deletion_status !== 'active')) invalidResponse();
   safeUrls(v);
   if (visibility === 'private' && (v.cdn_url !== undefined || v.cdn_url_avif !== undefined)) invalidResponse('Private asset response contains a public URL.');
   if (deletion_status !== 'active' && (v.cdn_url !== undefined || v.cdn_url_avif !== undefined || v.private_url !== undefined)) invalidResponse('Deleted asset response contains a delivery URL.');
@@ -88,7 +92,7 @@ export function uploadAsset(value: unknown): UploadAsset {
 }
 export function privateUrl(value: unknown): PrivateUrl {
   const v = record(value);
-  if (number(v.asset_id, true) < 1 || !['webp', 'avif'].includes(string(v.variant))) invalidResponse();
+  if (number(v.asset_id, true) < 1 || !['webp', 'avif', 'original'].includes(string(v.variant))) invalidResponse();
   safeUrls(v); string(v.private_url); string(v.expires_at);
   if (number(v.expires_in, true) < 60 || (v.expires_in as number) > 604800) invalidResponse();
   return v as unknown as PrivateUrl;
@@ -96,6 +100,7 @@ export function privateUrl(value: unknown): PrivateUrl {
 export function assetState(value: unknown): AssetState {
   const v = record(value);
   if (number(v.id, true) < 1 || number(v.kind, true) < 1 || number(v.storage_credited_mb, true) < 0) invalidResponse();
+  if (v.storage_credited_bytes !== undefined && number(v.storage_credited_bytes, true) < 0) invalidResponse();
   string(v.project_id); number(v.processing_status, true); deletion(v.deletion_status);
   if (!['upload', 'origin'].includes(string(v.source))) invalidResponse();
   optionalFields(v, ['deletion_requested_at']);

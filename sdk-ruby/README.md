@@ -11,7 +11,7 @@ Bundler installs the required standard-library gems when your Ruby version bundl
 Add to your application's Gemfile:
 
 ```ruby
-gem 'kompressr-sdk', '~> 0.3.0', require: 'kompressr'
+gem 'kompressr-sdk', '~> 0.4.0', require: 'kompressr'
 ```
 
 Run `bundle install`. For a standalone script, install with `gem install kompressr-sdk` and load it with `require 'kompressr'`. The gem declares its Ruby standard-gem dependencies and has no framework dependency.
@@ -53,6 +53,8 @@ rescue Kompressr::Error => error
   end
 end
 ```
+
+Omit `variant` to sign the primary file, including an AVIF-only image or a file stored without optimization. Request `webp` or `avif` only when that rendition exists. To download a retained source when `original_available` is true, pass `variant: 'original'`.
 
 Private URLs expire independently of their assets. Generate a fresh URL when an authorized user needs access, and keep signed URLs out of ordinary logs. A timeout or cancellation stops the caller; it does not roll back accepted server work. If an upload fails with `error.may_have_succeeded`, save `error.asset_id` when present and inspect that asset before retrying. If no ID was recovered, reconcile the upload through your project records or listing before starting another upload.
 
@@ -144,7 +146,7 @@ bundle install
 ruby scripts/verify.rb
 ```
 
-Verification uses local HTTP/TLS fixtures, builds `pkg/kompressr-sdk-0.3.0.gem`, installs it in an isolated gem directory and reruns the regressions against the installed package. It requires no live service credentials. For release verification, run `node scripts/verify-all.mjs ruby` from the repository root instead of the native command; it runs the native verifier plus shared contract, source and archive checks and requires Node.js and Python 3 as well as Ruby.
+Verification uses local HTTP/TLS fixtures, builds `pkg/kompressr-sdk-0.4.0.gem`, installs it in an isolated gem directory and reruns the regressions against the installed package. It requires no live service credentials. For release verification, run `node scripts/verify-all.mjs ruby` from the repository root instead of the native command; it runs the native verifier plus shared contract, source and archive checks and requires Node.js and Python 3 as well as Ruby.
 
 Report security issues privately using the repository's [security policy](https://github.com/kompressrcdn/clients/blob/main/SECURITY.md). MIT licensed; see [LICENSE](https://github.com/kompressrcdn/clients/blob/main/sdk-ruby/LICENSE).
 
@@ -154,7 +156,11 @@ Report security issues privately using the repository's [security policy](https:
 files.upload_file('archive.zip', passthrough: true)
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

@@ -19,6 +19,14 @@ public class UploadAccepted
     public long? AvifSize { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public UploadPrimaryRendition? PrimaryRendition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OriginalAvailable { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalUrl { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalPrivateUrl { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalPrivateUrlExpiresAt { get; init; }
     public string? PrivateUrl { get; init; }
     public string? PrivateUrlExpiresAt { get; init; }
     public IReadOnlyDictionary<string, JsonElement>? Data { get; init; }
@@ -60,6 +68,8 @@ public sealed class AssetState
     public required string DeletionStatus { get; init; }
     public string? DeletionRequestedAt { get; init; }
     public long StorageCreditedMb { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? StorageCreditedBytes { get; init; }
     public string? AccountingStatus { get; init; }
     public AssetFailure? LastFailure { get; init; }
 }

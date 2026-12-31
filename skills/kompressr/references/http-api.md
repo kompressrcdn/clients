@@ -106,7 +106,9 @@ curl --fail-with-body --silent --show-error --max-time 30 \
   --output "$KOMPRESSR_RECEIPT_DIR/private-link.json"
 ```
 
-The successful envelope contains `data.private_url`, `expires_at`, `expires_in`, `asset_id` and `variant`. Return the link to the authorized caller; keep the response file/logs private. Default TTL is 3,600 seconds, supported range 60–604,800. Optional `variant` is `webp` or `avif`; request AVIF only when that private image variant exists. A pending file can return 409. Signing a public file is not its delivery path.
+The successful envelope contains `data.private_url`, `expires_at`, `expires_in`, `asset_id` and `variant`. Return the link to the authorized caller; keep the response file/logs private. Default TTL is 3,600 seconds, supported range 60–604,800. Omit `variant` to sign the processed primary file, including an AVIF-only image or a Store original file. Request `webp` or `avif` explicitly only for an available rendition. If an optimized upload reports `original_available: true`, use `original` to sign the retained source, even while processing. Authorize the viewer before sharing any private link. A requested rendition that is unavailable or still processing can return 409.
+
+Optimized uploads may include `original_available` and a public `original_url`. A private upload receipt can include `original_private_url` and `original_private_url_expires_at`. Status and list responses omit those signed source links. The primary output uses `cdn_url` for public files. A second AVIF uses `cdn_url_avif` and `avif_size` in bytes. A receipt for an already processed file may include `kompressd_size`, `savings_percent` and `output_format`.
 
 ## Listing and management
 
@@ -119,6 +121,8 @@ The successful envelope contains `data.private_url`, `expires_at`, `expires_in`,
 | `POST /api/assets/bulk-delete` | Body `{"asset_ids":[123,124]}`; per-item `results` and `counts` directly |
 
 IDs above are illustrative, not a selection to execute. Delete only the user's explicit authorized assets. Bulk input is 1–100 positive IDs and up to 8,192 body bytes; inspect each `accepted` result even when HTTP status is 200. Check deletion progress through asset detail.
+
+Asset detail includes `storage_credited_bytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `storage_credited_mb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 Upload filters include visibility, numeric processing status, `external_id` and scalar `data.{key}` filters. Both lists support `deletion_status=active|deleting|deleted|legacy_deleted`. Pages start at 1; maximum page size is 100. Use an HTTP query builder for scalar values rather than concatenating user input. Do not send an upload project's UUID from a different tenant to widen a scoped key's access.
 

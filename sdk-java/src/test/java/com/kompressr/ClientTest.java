@@ -55,6 +55,9 @@ class ClientTest {
     @Test void existingUploadRecordsKeepTheirDeconstructionArity() {
         assertEquals(18, Models.UploadAccepted.class.getRecordComponents().length);
         assertEquals(24, Models.UploadAsset.class.getRecordComponents().length);
+        assertNull(new Models.UploadReceipt(null, null, null, null, null).originalAvailable());
+        assertNull(new Models.UploadStatus(null, null).originalAvailable());
+        assertNull(new Models.AssetState(42, PROJECT, 1, "upload", 3, "active", 0, null, null, null).storageCreditedBytes());
     }
     @ParameterizedTest @ValueSource(strings = {"image with AVIF", "image without AVIF", "video"})
     void uploadReceiptsAndStatusKeepAvailableMetrics(String scenario) throws Exception {
@@ -206,11 +209,73 @@ class ClientTest {
         try (var client = client()) {
             assertEquals("avif", client.generatePrivateUrl(42).variant());
             assertFalse(requests.remove().has("variant"));
-            for (String format : List.of("webp", "avif")) {
+            for (String format : List.of("webp", "avif", "original")) {
                 assertEquals(format, client.generatePrivateUrl(42, new Options.Signing(null, format)).variant());
                 assertEquals(format, requests.remove().get("variant").asText());
             }
         }
+    }
+    @Test void rejectsMismatchedSigningResponses() throws Exception {
+        var responses = new ConcurrentLinkedQueue<>(List.of("webp", "original"));
+        serve(x -> {
+            drain(x);
+            send(x, 200, envelope(Map.of("asset_id", 42, "variant", responses.remove(),
+                "private_url", "https://cdn.example/signed", "expires_at", "2030-01-01T00:00:00Z", "expires_in", 3600)));
+        });
+        try (var client = client()) {
+            var mismatch = assertThrows(KompressrException.class, () -> client.generatePrivateUrl(42, new Options.Signing(null, "original")));
+            assertEquals("INVALID_RESPONSE", mismatch.code());
+            assertTrue(mismatch.mayHaveSucceeded());
+            assertEquals(42L, mismatch.assetId());
+            assertEquals("INVALID_RESPONSE", assertThrows(KompressrException.class, () -> client.generatePrivateUrl(42)).code());
+        }
+    }
+    @Test void retainedSourceAndRenditionMetadata() throws Exception {
+        String url = "https://cdn.example/source", expiry = "2030-01-01T00:00:00Z";
+        var receipt = accepted().put("visibility", "private").put("original_available", true)
+            .put("original_private_url", url + "?signature=fixture").put("original_private_url_expires_at", expiry);
+        receipt.remove("cdn_url");
+        var ready = processed().put("original_available", true).put("original_url", url)
+            .put("output_format", "webp").put("cdn_url_avif", "https://cdn.example/secondary.avif").put("avif_size", 420);
+        var requests = new AtomicInteger();
+        serve(x -> {
+            drain(x);
+            send(x, 200, envelope(requests.incrementAndGet() == 1 ? receipt : ready));
+        });
+        try (var client = client()) {
+            var upload = client.uploadBytesWithRenditions(new byte[]{1}, "file.png", Options.Upload.privateFile(), null, null);
+            assertTrue(upload.originalAvailable());
+            assertEquals(url + "?signature=fixture", upload.originalPrivateUrl());
+            assertEquals(expiry, upload.originalPrivateUrlExpiresAt());
+            assertFalse(upload.toString().contains("signature"));
+            assertNull(upload.kompressdSize());
+            var status = client.getUploadStatusWithRenditions(42);
+            assertTrue(status.originalAvailable());
+            assertEquals(url, status.originalUrl());
+            assertEquals(420L, status.avifSize());
+            var duplicate = client.uploadBytesWithRenditions(new byte[]{1}, "file.png");
+            assertEquals(512L, duplicate.kompressdSize());
+            assertEquals(50.0, duplicate.savingsPercent());
+            assertEquals("webp", duplicate.outputFormat());
+            assertEquals(420L, duplicate.avifSize());
+            assertEquals(url, duplicate.originalUrl());
+        }
+    }
+    @Test void invalidSourceLinksAndMetadataAreRejected() throws Exception {
+        String url = "https://cdn.example/source";
+        var privateStatus = processed().put("visibility", "private");
+        privateStatus.remove("cdn_url");
+        var deleted = processed().put("deletion_status", "deleted");
+        deleted.remove("cdn_url");
+        for (var row : List.of(privateStatus.deepCopy().put("original_url", url), deleted.put("original_url", url),
+                privateStatus.deepCopy().put("original_private_url", url), privateStatus.put("original_private_url_expires_at", "2030"),
+                processed().put("original_url", "file:///invalid"), processed().put("avif_size", 0),
+                processed().put("original_available", "true"))) {
+            assertEquals("INVALID_RESPONSE", assertThrows(KompressrException.class, () -> Validation.uploadAsset(row)).code());
+        }
+        for (var row : List.of(accepted().put("original_private_url", url), accepted().put("original_private_url_expires_at", "2030"),
+                accepted().put("savings_percent", "50"), accepted().put("kompressd_size", -1)))
+            assertEquals("INVALID_RESPONSE", assertThrows(KompressrException.class, () -> Validation.upload(row, true)).code());
     }
     @Test void privateReadinessAndFreshSigning() throws Exception {
         AtomicInteger polls = new AtomicInteger();
@@ -234,12 +299,12 @@ class ClientTest {
                 send(x, 200, Map.of("success", true, "data", List.of(processed().put("id", 41 + page)), "page", page, "limit", 1, "total", 2));
             } else if (path.equals("/api/assets/bulk-delete")) { assertEquals("[42,43,42]", Validation.JSON.readTree(x.getRequestBody()).get("asset_ids").toString()); send(x, 200, fixture("bulkDeletion")); }
             else if (path.equals("/api/assets")) send(x, 200, Map.of("data", List.of(state()), "page", 1, "limit", 20, "total", 1));
-            else { drain(x); send(x, 202, state()); }
+            else { drain(x); send(x, 202, state().put("storage_credited_bytes", 0)); }
         });
         try (var client = client()) {
             var iterator = client.iterateUploads(new Options.UploadFilters(null, 1, 1, "public", "processed", "example", Map.of("chat", "one"), "active"), null).iterator();
             assertEquals(0, pages.get()); assertEquals(42, iterator.next().id()); assertEquals(1, pages.get()); assertEquals(43, iterator.next().id()); assertFalse(iterator.hasNext());
-            assertEquals("deleting", client.deleteAsset(42).deletionStatus()); assertEquals(42, client.getAsset(42).id()); assertEquals(1, client.listAssets().total());
+            assertEquals("deleting", client.deleteAsset(42).deletionStatus()); var detail = client.getAsset(42); assertEquals(42, detail.id()); assertEquals(0L, detail.storageCreditedBytes()); assertEquals(1, client.listAssets().total());
             var bulk = client.bulkDeleteAssets(List.of(42L, 43L, 42L)); assertEquals(2, bulk.results().size()); assertFalse(bulk.results().get(1).accepted()); assertEquals(1, bulk.counts().failed());
         }
     }

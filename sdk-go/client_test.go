@@ -250,6 +250,97 @@ func TestPublicFileLifecycle(t *testing.T) {
 		t.Fatalf("wait: %v %#v", e, ready)
 	}
 }
+func TestPrivatePrimaryAndOriginalSigning(t *testing.T) {
+	for _, tc := range []struct {
+		requested, returned string
+		ok                  bool
+	}{
+		{"", "avif", true}, {"original", "original", true}, {"webp", "webp", true}, {"avif", "avif", true},
+		{"", "original", false}, {"original", "webp", false},
+	} {
+		t.Run(tc.requested+"-"+tc.returned, func(t *testing.T) {
+			c := files(t, func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				variant, present := body["variant"]
+				if present != (tc.requested != "") || present && variant != tc.requested {
+					t.Error(body)
+				}
+				respond(w, envelope(map[string]any{"asset_id": 42, "variant": tc.returned, "private_url": "https://cdn.example/source?s=fixture", "expires_at": "2030-01-01T00:00:00Z", "expires_in": 3600}))
+			})
+			signed, err := c.GeneratePrivateURL(background, 42, PrivateURLOptions{Variant: tc.requested})
+			if tc.ok {
+				if err != nil || signed.Variant != tc.returned {
+					t.Errorf("sign: %v (%s)", err, signed.Variant)
+				}
+			} else if err == nil || signed.PrivateURL != "" {
+				t.Error("returned an unexpected rendition")
+			}
+		})
+	}
+}
+
+func TestRetainedOriginalUploadAndStatus(t *testing.T) {
+	receipt := acceptedFixture()
+	delete(receipt, "cdn_url")
+	receipt["visibility"] = "private"
+	receipt["original_available"] = true
+	receipt["original_private_url"] = "https://cdn.example/source?s=fixture"
+	receipt["original_private_url_expires_at"] = "2030-01-01T00:00:00Z"
+	ready := assetFixture()
+	ready["asset_id"] = 42
+	ready["original_url"] = "https://cdn.example/source"
+	ready["original_available"] = true
+	ready["output_format"] = "webp"
+	ready["avif_size"] = 330
+	ready["cdn_url_avif"] = "https://cdn.example/ready.avif"
+	var calls atomic.Int32
+	c := files(t, func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if calls.Add(1) == 1 {
+			respond(w, envelope(receipt))
+			return
+		}
+		respond(w, envelope(ready))
+	})
+	first, err := c.UploadBytesWithRenditions(background, []byte("abc"), "output.png", UploadOptions{Visibility: Private}, "")
+	if err != nil || first.OriginalAvailable == nil || !*first.OriginalAvailable || first.OriginalPrivateURL != receipt["original_private_url"] || first.Status != Processing {
+		t.Fatalf("missing private original: %v", err)
+	}
+	duplicate, err := c.UploadBytesWithRenditions(background, []byte("abc"), "output.png", UploadOptions{}, "")
+	if err != nil || duplicate.OutputFormat != "webp" || duplicate.KompressdSize == nil || *duplicate.KompressdSize != 512 || duplicate.SavingsPercent == nil || *duplicate.SavingsPercent != 50 {
+		t.Fatalf("missing output metadata: %v", err)
+	}
+	status, err := c.GetUploadStatusWithRenditions(background, 42, RequestOptions{})
+	if err != nil || status.OriginalURL != ready["original_url"] || status.AVIFSize == nil || *status.AVIFSize != 330 || status.KompressdSize != 512 {
+		t.Fatalf("missing status fields: %v", err)
+	}
+	for _, fields := range []map[string]any{
+		{"original_available": "yes"}, {"avif_size": 0}, {"original_url": "data:,invalid"},
+		{"visibility": "private", "original_url": ready["original_url"]},
+		{"deletion_status": "deleting", "original_url": ready["original_url"]},
+		{"visibility": "private", "original_private_url": receipt["original_private_url"]},
+	} {
+		invalid := assetFixture()
+		delete(invalid, "cdn_url")
+		for k, v := range fields {
+			invalid[k] = v
+		}
+		raw, _ := json.Marshal(invalid)
+		if _, err := parseUploadAsset(raw); err == nil {
+			t.Error("accepted incompatible source fields", fields)
+		}
+	}
+	bad := acceptedFixture()
+	bad["original_private_url"] = receipt["original_private_url"]
+	raw, _ := json.Marshal(bad)
+	if _, err := parseUpload(raw, true); err == nil {
+		t.Error("public upload accepted private original")
+	}
+}
+
 func TestPrivateFileLifecycle(t *testing.T) {
 	var methods []string
 	c := files(t, func(w http.ResponseWriter, r *http.Request) {
@@ -395,6 +486,7 @@ func TestDeletionAndMixedBulk(t *testing.T) {
 			v := lifecycleFixture()
 			v["deletion_status"] = "deleted"
 			v["storage_credited_mb"] = 2
+			v["storage_credited_bytes"] = 1536000
 			respond(w, v)
 		case 3:
 			var body struct {
@@ -408,11 +500,11 @@ func TestDeletionAndMixedBulk(t *testing.T) {
 		}
 	})
 	v, e := c.DeleteAsset(background, 42, RequestOptions{})
-	if e != nil || v.DeletionStatus != Deleting {
+	if e != nil || v.DeletionStatus != Deleting || v.StorageCreditedBytes != nil {
 		t.Fatal(e)
 	}
 	v, e = c.GetAsset(background, 42, RequestOptions{})
-	if e != nil || v.StorageCreditedMB != 2 {
+	if e != nil || v.StorageCreditedMB != 2 || v.StorageCreditedBytes == nil || *v.StorageCreditedBytes != 1536000 {
 		t.Fatal(e)
 	}
 	bulk, e := c.BulkDeleteAssets(background, []int64{42, 42, 43}, RequestOptions{})

@@ -4,7 +4,7 @@ description: Explain, integrate and troubleshoot Kompressr file optimization, up
 license: MIT
 metadata:
   author: Kompressr
-  version: "1.1.1"
+  version: "1.2.0"
 ---
 
 # Kompressr

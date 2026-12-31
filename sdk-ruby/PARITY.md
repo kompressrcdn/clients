@@ -5,7 +5,7 @@ The compatibility baseline is the JS SDK file API and the shared [SDK behavior c
 | Behavior | Implementation | Real-boundary regression coverage |
 | --- | --- | --- |
 | Separate management/upload origins and field-before-file multipart | `Client`, `Multipart` | Multipart body/header inspection and separate servers |
-| Accepted upload, resumable wait, private signing | `Client` | Pending→processed, private readiness/signing, terminal states, early request deadline vs wait deadline |
+| Accepted upload, resumable wait, private signing | `Client` | Pending→processed, private readiness, primary and explicit signing, mismatched variants, retained sources and rendition metadata, terminal states, early request deadline vs wait deadline |
 | Strict lifecycle fields and exact matching | `Validation` | Case variants cannot override status/IDs; private/deleted delivery URL contradictions fail |
 | Listing/filtering/lazy pages | `Client` | Encoded filters, no eager request, page progression, total/empty termination |
 | Single/bulk deletion | `Client`, `Validation` | Requested ID retention, accepted deletion state, duplicates and mixed outcomes |

@@ -37,7 +37,7 @@ return ready.cdn_url; // In your application's handler or background job.
 
 An accepted upload can contain a URL while processing is pending. **Do not share the URL until processing is complete.** The helper returns the current processed result. Its default two-minute wait is a polling budget, not a processing-time guarantee. For longer jobs, save the ID and poll later; a timeout does not cancel processing or justify uploading again.
 
-SDK upload acceptance normalizes the wire `asset_id` to `id`. Other response fields keep their API names, such as `cdn_url`, `original_size` and `deletion_status`. API response envelopes are removed. Sizes are bytes except `storage_credited_mb`, which reports the server's recorded storage credit in MB, not a cash refund.
+SDK upload acceptance normalizes the wire `asset_id` to `id`. Other response fields keep their API names, such as `cdn_url`, `original_size` and `deletion_status`. API response envelopes are removed. Asset detail includes `storage_credited_bytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `storage_credited_mb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 ## Endpoints and credentials
 
@@ -92,7 +92,7 @@ for (const item of batch.results) {
 
 The illustrative IDs and handlers above come from your application. Deletion is permanent with no restore or cancellation. File-removal completion and cache invalidation are different: cached, downloaded or offline copies may remain. Repeatedly deleting the same old ID cannot delete a replacement with a new ID. Bulk HTTP success can include failed items; the SDK preserves each result. It does not expand a selection into delete-all or automatically split it into unlimited batches.
 
-`listUploads` includes upload metadata, processing and delivery fields and requires a project ID. `listAssets` lists all managed assets within the key's scope using a smaller lifecycle record; it infers the project from the key and does not provide upload metadata/URLs. Both support deletion filters. List storage credits are zero; use `getAsset` for recorded credits.
+`listUploads` includes upload metadata, processing and delivery fields and requires a project ID. `listAssets` lists all managed assets within the key's scope using a smaller lifecycle record; it infers the project from the key and does not provide upload metadata/URLs. Both support deletion filters. Use `getAsset` after requesting deletion to check recorded credits.
 
 ## Errors, waiting and retries
 
@@ -146,7 +146,11 @@ From the SDK package directory, `npm run verify` builds, typechecks, tests and v
 await files.uploadFile('./archive.zip', { passthrough: true });
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response is immediately `processed` and includes `passthrough: true`. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

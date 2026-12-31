@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mcpReleaseTag, verifyMcpbReleaseUrl } from './verify-mcp-metadata.mjs';
+import { sdkIntegrity } from './update-sdk-integrity.mjs';
+
+test('SDK preparation accepts only the exact published artifact for the MCP pin', () => {
+  const version = '1.1.0';
+  const entry = { version, resolved: `https://registry.npmjs.org/@kompressr/sdk/-/sdk-${version}.tgz` };
+  const integrity = 'sha512-' + 'A'.repeat(86) + '==';
+  const dist = { tarball: entry.resolved, integrity };
+  const published = { name: '@kompressr/sdk', version, dist };
+  assert.equal(sdkIntegrity(published, entry), integrity);
+  assert.throws(() => sdkIntegrity(published, { ...entry, resolved: 'file:local.tgz' }));
+  for (const other of [
+    { name: published.name }, { ...published, version: '1.0.0' }, { ...published, name: 'other' },
+    { ...published, dist: { ...dist, integrity: 'sha512-local' } },
+    { ...published, dist: { ...dist, tarball: 'file:local.tgz' } },
+  ]) assert.throws(() => sdkIntegrity(other, entry));
+});
 
 const prefix = 'https://github.com/kompressrcdn/clients/releases/download/';
 

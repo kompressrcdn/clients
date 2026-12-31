@@ -44,7 +44,9 @@ Asset IDs are positive integers no greater than 9,007,199,254,740,991. Bulk dele
 
 `WaitOptions.Timeout` defaults to 120 seconds for the entire wait; `PollInterval` defaults to 2 seconds, at most 30 seconds. Each status request also has the client's management deadline. A processed public asset needs a CDN URL; a private one must permit signing. Failed, unprocessable and unknown states raise `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. Resuming a wait checks the saved asset ID without uploading or signing again.
 
-`PrivateUrlOptions.ExpiresIn` defaults to 3600 seconds (60–604800 allowed). Omit `Variant` to sign the primary, or select an available `webp` or `avif`. Store or return `.Url` only to the intended caller.
+`PrivateUrlOptions.ExpiresIn` defaults to 3600 seconds (60–604800 allowed). Omit `Variant` for the primary file, including an AVIF-only image or a Store original file. An explicit `"webp"` or `"avif"` requests that rendition. To sign the retained source of an optimized private upload, use `new PrivateUrlOptions { Variant = "original" }` when `OriginalAvailable` is true, even while optimization is pending. Store or return `.Url` only to the intended caller.
+
+`UploadAccepted` and `UploadAsset` may include `OriginalAvailable` and a public `OriginalUrl`. A private upload receipt can include `OriginalPrivateUrl` and `OriginalPrivateUrlExpiresAt`. Status and list results never include these signed source links.
 
 ## Pagination and lifecycle models
 
@@ -54,7 +56,9 @@ Asset IDs are positive integers no greater than 9,007,199,254,740,991. Bulk dele
 
 Iteration starts at the selected page, validates the returned page and stops at exhaustion. Breaking or cancelling prevents subsequent page requests. Offset pagination does not promise a stable snapshot during concurrent changes.
 
-`AssetState` includes `Id`, `ProjectId`, `Kind`, `Source`, numeric `ProcessingStatus`, `DeletionStatus`, `StorageCreditedMb`, and optional `DeletionRequestedAt`, `AccountingStatus`, `LastFailure`. It is a lifecycle record without upload URLs. List credits are zero; inspect detail for recorded cleanup credits.
+`AssetState` includes `Id`, `ProjectId`, `Kind`, `Source`, numeric `ProcessingStatus`, `DeletionStatus`, `StorageCreditedMb`, and optional `DeletionRequestedAt`, `AccountingStatus`, `LastFailure`. It is a lifecycle record without upload URLs.
+
+Asset detail includes `StorageCreditedBytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `StorageCreditedMb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 `BulkDeletion.Results` contains `Id`, HTTP `Status`, `Accepted`, and optional `State`, `Code`, `Error`. `Counts` contains `Total`, `Accepted`, `Failed`. Acceptance does not certify cache removal or finished physical cleanup.
 
@@ -86,7 +90,7 @@ All methods below use `client.Platform` or a standalone `PlatformClient`. Projec
 
 Client codes include `INVALID_ARGUMENT`, `INVALID_RESPONSE`, `NETWORK_ERROR`, `REQUEST_TIMEOUT`, `REQUEST_CANCELLED`, `WAIT_TIMEOUT`, `WAIT_CANCELLED`, `PROCESSING_FAILED`, `ASSET_DELETED`. Safe machine-readable API codes are preserved. Error messages redact the supplied credential, bearer tokens, credential assignments and URLs; raw gateway pages and transport inner exceptions are omitted. Response bodies are bounded at 2 MiB. Native filesystem failures during preparation may remain .NET I/O exceptions.
 
-Only GET network errors and HTTP 429/502/503/504 retry automatically, within the original deadline. `Retry-After` is never shortened. Invalid responses, permission denials and terminal processing failures are not transient reads. Underlying HTTP reconnects cannot dispatch an extra attempt.
+Only GET network errors and HTTP 429/502/503/504 retry automatically, within the original deadline. `Retry-After` is never shortened. Invalid responses, permission denials and terminal processing failures are not transient reads. `MaxReadRetries` limits retries by the SDK. Even when set to zero, .NET can reconnect and repeat a GET if the connection closes before the response arrives. The original deadline still applies. The SDK prevents automatic reconnection from replaying a write.
 
 A dispatched write interrupted by timeout/cancellation, a lost response, rejected redirect, server failure or malformed success can have succeeded. `MayHaveSucceeded` preserves that uncertainty. Validated single-asset mutation IDs survive errors; upload recovery accepts only a safe numeric `data.asset_id` inside a parsed envelope with boolean `success`, including failed envelopes and non-2xx responses. A recovered upload ID sets `MayHaveSucceeded=true` so callers can check retained work without replaying it. Broken JSON, unsafe IDs and bulk results never produce guessed recovery IDs. A false ambiguity flag is not a promise that repeating your whole application workflow is safe.
 
@@ -96,7 +100,11 @@ A dispatched write interrupted by timeout/cancellation, a lost response, rejecte
 await files.UploadFileAsync("archive.zip", new() { Passthrough = true });
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

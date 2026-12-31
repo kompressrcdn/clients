@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const Version = "0.3.0"
+const Version = "0.4.0"
 const ProductionAPIURL = "https://kompressr.com"
 const ProductionUploadURL = "https://uploads.kompressr.com"
 const MaxAssetID int64 = 9007199254740991
@@ -145,19 +145,25 @@ type UploadAsset struct {
 	CreatedAt             string  `json:"created_at,omitempty"`
 }
 
-// UploadReceipt includes the optional rendition metrics on a reused upload.
+// UploadReceipt includes optional retained source links and rendition metrics.
 type UploadReceipt struct {
 	UploadAccepted
-	KompressdSize  *int64   `json:"kompressd_size,omitempty"`
-	SavingsPercent *float64 `json:"savings_percent,omitempty"`
-	OutputFormat   string   `json:"output_format,omitempty"`
-	AVIFSize       *int64   `json:"avif_size,omitempty"`
+	KompressdSize               *int64   `json:"kompressd_size,omitempty"`
+	SavingsPercent              *float64 `json:"savings_percent,omitempty"`
+	OutputFormat                string   `json:"output_format,omitempty"`
+	AVIFSize                    *int64   `json:"avif_size,omitempty"`
+	OriginalAvailable           *bool    `json:"original_available,omitempty"`
+	OriginalURL                 string   `json:"original_url,omitempty"`
+	OriginalPrivateURL          string   `json:"original_private_url,omitempty"`
+	OriginalPrivateURLExpiresAt string   `json:"original_private_url_expires_at,omitempty"`
 }
 
-// UploadStatus includes the size of the optional public AVIF rendition.
+// UploadStatus includes available source details and the size of a second AVIF.
 type UploadStatus struct {
 	UploadAsset
-	AVIFSize *int64 `json:"avif_size,omitempty"`
+	AVIFSize          *int64 `json:"avif_size,omitempty"`
+	OriginalAvailable *bool  `json:"original_available,omitempty"`
+	OriginalURL       string `json:"original_url,omitempty"`
 }
 
 type PrivateURL struct {
@@ -173,16 +179,17 @@ type AssetFailure struct {
 	At      string `json:"at"`
 }
 type AssetState struct {
-	ID                  int64          `json:"id"`
-	ProjectID           string         `json:"project_id"`
-	Kind                int64          `json:"kind"`
-	Source              string         `json:"source"`
-	ProcessingStatus    int64          `json:"processing_status"`
-	DeletionStatus      DeletionStatus `json:"deletion_status"`
-	StorageCreditedMB   int64          `json:"storage_credited_mb"`
-	DeletionRequestedAt string         `json:"deletion_requested_at,omitempty"`
-	AccountingStatus    string         `json:"accounting_status,omitempty"`
-	LastFailure         *AssetFailure  `json:"last_failure,omitempty"`
+	ID                   int64          `json:"id"`
+	ProjectID            string         `json:"project_id"`
+	Kind                 int64          `json:"kind"`
+	Source               string         `json:"source"`
+	ProcessingStatus     int64          `json:"processing_status"`
+	DeletionStatus       DeletionStatus `json:"deletion_status"`
+	StorageCreditedMB    int64          `json:"storage_credited_mb"`
+	StorageCreditedBytes *int64         `json:"storage_credited_bytes,omitempty"`
+	DeletionRequestedAt  string         `json:"deletion_requested_at,omitempty"`
+	AccountingStatus     string         `json:"accounting_status,omitempty"`
+	LastFailure          *AssetFailure  `json:"last_failure,omitempty"`
 }
 type DeletionResult struct {
 	ID       int64       `json:"id"`

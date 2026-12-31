@@ -25,15 +25,19 @@ class UploadAccepted(TypedDict):
     cdn_url: NotRequired[str]
     cdn_url_avif: NotRequired[str]
     avif_size: NotRequired[int]
-    kompressd_size: NotRequired[int]
-    savings_percent: NotRequired[float]
-    output_format: NotRequired[str]
+    original_available: NotRequired[bool]
+    original_url: NotRequired[str]
     private_url: NotRequired[str]
     private_url_expires_at: NotRequired[str]
     data: NotRequired[CustomerData]
     external_id: NotRequired[str]
     options: NotRequired[dict[str, str]]
     quality: NotRequired[VideoQuality]
+    original_private_url: NotRequired[str]
+    original_private_url_expires_at: NotRequired[str]
+    kompressd_size: NotRequired[int]
+    savings_percent: NotRequired[float]
+    output_format: NotRequired[str]
     warning: NotRequired[str]
 
 
@@ -53,6 +57,8 @@ class UploadAsset(TypedDict):
     cdn_url: NotRequired[str]
     cdn_url_avif: NotRequired[str]
     avif_size: NotRequired[int]
+    original_available: NotRequired[bool]
+    original_url: NotRequired[str]
     private_url: NotRequired[str]
     private_url_expires_at: NotRequired[str]
     data: NotRequired[CustomerData]
@@ -66,7 +72,7 @@ class UploadAsset(TypedDict):
 
 class PrivateUrl(TypedDict):
     asset_id: int
-    variant: Literal['webp', 'avif']
+    variant: Literal['webp', 'avif', 'original']
     private_url: str
     expires_at: str
     expires_in: int
@@ -93,6 +99,7 @@ class AssetState(TypedDict):
     processing_status: int
     deletion_status: DeletionStatus
     storage_credited_mb: int
+    storage_credited_bytes: NotRequired[int]
     deletion_requested_at: NotRequired[str]
     accounting_status: NotRequired[Literal['pending', 'settled', 'unavailable']]
     last_failure: NotRequired[AssetFailure]

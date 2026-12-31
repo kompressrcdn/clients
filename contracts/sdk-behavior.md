@@ -1,6 +1,6 @@
 # SDK behavior across languages
 
-The JavaScript SDK 1.1.0 and the [HTTP contract](README.md) define the compatibility baseline. Language clients use native naming, input types and cancellation mechanisms. Each package documents its supported runtimes and maps its methods to this API. A generated HTTP wrapper alone does not provide waiting, recovery or safe retry behavior.
+The JavaScript SDK source and the [HTTP contract](README.md) define the compatibility baseline. Language clients use native naming, input types and cancellation mechanisms. Each package documents its supported runtimes and maps its methods to this API. A generated HTTP wrapper alone does not provide waiting, recovery or safe retry behavior.
 
 ## File and platform operations
 
@@ -36,9 +36,15 @@ An active public image with a confirmed AVIF rendition includes its `cdn_url_avi
 
 A status response that says `processed` but omits the public delivery URL or denies private URL generation is an invalid response. Readiness waiting stops with that error and retains the asset ID; it does not keep polling an inconsistent completed result.
 
-A wait timeout or cancellation retains the asset ID so the application can check later. Stopping the caller's wait does not cancel server processing. A resumed wait checks the existing asset; it does not upload it again. Private links are generated explicitly and can expire independently of the asset.
+A wait timeout or cancellation retains the asset ID so the application can check later. Stopping the caller's wait does not cancel server processing. A resumed wait checks the existing asset; it does not upload it again. Private links expire independently of the asset.
+
+Optimized uploads may include `original_available` and a public `original_url`. A private upload receipt can include `original_private_url` and `original_private_url_expires_at`. Status and list responses omit those signed source links. The primary output uses `cdn_url` for public files. A second AVIF uses `cdn_url_avif` and `avif_size` in bytes. A receipt for an already processed file may include `kompressd_size`, `savings_percent` and `output_format`.
+
+Omit `variant` to sign the processed primary file, including an AVIF-only image or a Store original file. Request `webp` or `avif` explicitly only for an available rendition. If an optimized upload reports `original_available: true`, use `original` to sign the retained source, even while processing. Authorize the viewer before sharing any private link. The SDK rejects a response that substitutes a different explicit variant or returns a retained source when the primary was requested.
 
 Deletion acceptance indicates that cleanup was requested, not that physical removal or cache invalidation has finished. Bulk deletion retains every accepted and failed item, including failures inside an HTTP 200 response. Pagination advances lazily and checks the returned page; it does not promise an immutable snapshot while files change.
+
+Asset detail includes `storage_credited_bytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `storage_credited_mb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 ## Failure contract
 
@@ -62,7 +68,13 @@ Shared [lifecycle fixtures](fixtures/file-lifecycle.json) provide synthetic base
 
 ## Passthrough uploads
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
+
+Public Store original files receive a `cdn_url` only after storage succeeds. Existing public links remain valid for active files. Identical bytes in the same project, identity and visibility reuse the active file and its first URL. Reuploading a public stored original after deletion creates a new asset ID and a fresh URL. Always use the returned URL.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. An omitted private-link variant signs the primary. For an AVIF-only private image, older SDK releases that send WebP by default can explicitly request AVIF. For a passthrough upload the primary contains its original bytes; AVIF is unavailable.
 

@@ -389,6 +389,12 @@ def build(key, version, directory):
         run('npm', '--prefix', 'sdk-js', 'ci', '--ignore-scripts')
         run('npm', '--prefix', 'sdk-js', 'run', 'verify')
         run('npm', 'pack', '--ignore-scripts', '--pack-destination', str(directory), cwd=ROOT / 'sdk-js')
+        # A joint release must match the MCP lock before the SDK becomes immutable.
+        pin = read_json(ROOT / 'mcp-server/package-lock.json')['packages']['node_modules/@kompressr/sdk']
+        if pin['version'] == version:
+            archive = directory / f'kompressr-sdk-{version}.tgz'
+            integrity = 'sha512-' + base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
+            require(pin['integrity'] == integrity, 'SDK archive differs from the MCP lockfile. Refresh the candidate integrity.')
     elif key == 'mcp-server':
         sdk_dependency()
         run('node', 'scripts/build-mcp-release.mjs', str(directory))

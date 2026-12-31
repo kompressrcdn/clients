@@ -66,6 +66,7 @@ internal static class Program
                 Check(json.RootElement.GetProperty(naming?.ConvertName("SavingsPercent") ?? "SavingsPercent").GetDouble() == 0);
                 Check(!json.RootElement.TryGetProperty(naming?.ConvertName("PrimaryRendition") ?? "PrimaryRendition", out _));
                 Check(!json.RootElement.TryGetProperty(naming?.ConvertName("AvifSize") ?? "AvifSize", out _));
+                Check(!json.RootElement.TryGetProperty(naming?.ConvertName("OriginalPrivateUrl") ?? "OriginalPrivateUrl", out _));
             }
             return Task.CompletedTask;
         });
@@ -163,6 +164,73 @@ internal static class Program
             Check(!upload.Headers.ContainsKey("Transfer-Encoding"));
             Check(server.Requests.Select(request => request.ConnectionId).Distinct().Count() == server.Requests.Count);
         });
+        await Run("primary and explicit private signing", async () =>
+        {
+            var variants = new Queue<string>(["avif", "webp", "avif", "original", "webp", "original"]);
+            await using var server = new FixtureServer(_ => Reply.Json(new { success = true, data = new {
+                asset_id = 42, variant = variants.Dequeue(), private_url = "https://cdn.example/signed",
+                expires_at = "2030-01-01T00:00:00Z", expires_in = 3600 } }));
+            var client = Client(server);
+            Check((await client.GeneratePrivateUrlAsync(42)).Variant == "avif");
+            foreach (string variant in new[] { "webp", "avif", "original" })
+                Check((await client.GeneratePrivateUrlAsync(42, new() { Variant = variant })).Variant == variant);
+            await Error(() => client.GeneratePrivateUrlAsync(42, new() { Variant = "original" }), "INVALID_RESPONSE", true, 42);
+            await Error(() => client.GeneratePrivateUrlAsync(42), "INVALID_RESPONSE", true, 42);
+            var requested = server.Requests.Select(request =>
+            {
+                using var doc = JsonDocument.Parse(request.Body);
+                return doc.RootElement.TryGetProperty("variant", out var variant) ? variant.GetString() : "omitted";
+            });
+            Check(requested.SequenceEqual(new[] { "omitted", "webp", "avif", "original", "original", "omitted" }));
+        });
+        await Run("retained original and primary and secondary sizes", async () =>
+        {
+            const string url = "https://cdn.example/source", expiry = "2030-01-01T00:00:00Z";
+            var receipt = Record("accepted").AsObject();
+            receipt.Remove("cdn_url");
+            receipt["visibility"] = "private"; receipt["original_available"] = true;
+            receipt["original_private_url"] = url + "?signature=fixture"; receipt["original_private_url_expires_at"] = expiry;
+            var ready = Record("processed").AsObject();
+            ready["original_available"] = true; ready["original_url"] = url; ready["output_format"] = "webp";
+            ready["cdn_url_avif"] = "https://cdn.example/secondary.avif"; ready["avif_size"] = 420;
+            int calls = 0;
+            await using var server = new FixtureServer(_ => Reply.Json(new { success = true, data = ++calls == 1 ? receipt : ready }));
+            var client = Client(server);
+            var upload = await client.UploadBytesAsync(new byte[] { 1 }, "file.png", new() { Visibility = "private" });
+            Check(upload.OriginalAvailable == true && upload.OriginalPrivateUrl == url + "?signature=fixture");
+            Check(upload.OriginalPrivateUrlExpiresAt == expiry && upload.PrimaryRendition is null && !upload.ToString()!.Contains("signature"));
+            var status = await client.GetUploadStatusAsync(42);
+            Check(status.OriginalAvailable == true && status.OriginalUrl == url && status.AvifSize == 420);
+            Check(status.KompressdSize == 512 && status.SavingsPercent == 50 && status.PrimaryRendition is null);
+            var duplicate = await client.UploadBytesAsync(new byte[] { 1 }, "file.png");
+            Check(duplicate.OriginalUrl == url && duplicate.PrimaryRendition is { KompressdSize: 512, SavingsPercent: 50 });
+            Check(duplicate.AvifSize == 420 && duplicate.PrimaryRendition?.OutputFormat == "webp");
+        });
+        await Run("reject conflicting or malformed original links and sizes", async () =>
+        {
+            const string url = "https://cdn.example/source";
+            foreach (var field in new[] { "original_url", "original_private_url", "original_private_url_expires_at", "deleted", "unsafe", "avif_size", "original_available" })
+            {
+                var row = Status(visibility: field.StartsWith("original_", StringComparison.Ordinal) ? "private" : "public");
+                switch (field)
+                {
+                    case "deleted": row.Remove("cdn_url"); row["deletion_status"] = "deleted"; row["original_url"] = url; break;
+                    case "unsafe": row["original_url"] = "file:///invalid"; break;
+                    case "avif_size": row[field] = 0; break;
+                    case "original_available": row[field] = "true"; break;
+                    default: row[field] = url; break;
+                }
+                await using var server = new FixtureServer(_ => Reply.Json(new { success = true, data = row }));
+                await Error(() => Client(server).WaitUntilReadyAsync(42), "INVALID_RESPONSE", false, 42);
+            }
+            foreach (var field in new[] { "original_private_url", "original_private_url_expires_at", "savings_percent", "kompressd_size" })
+            {
+                var row = Record("accepted").AsObject();
+                row[field] = field == "kompressd_size" ? -1 : url;
+                await using var server = new FixtureServer(_ => Reply.Json(new { success = true, data = row }));
+                await Error(() => Client(server).UploadBytesAsync(new byte[] { 1 }, "file.png"), "INVALID_RESPONSE", true, 42);
+            }
+        });
         await Run("separate upload origin and private delivery", async () =>
         {
             await using var upload = new FixtureServer(_ => Accepted(visibility: "private"));
@@ -187,7 +255,7 @@ internal static class Program
                 return Reply.Json(new { success = true, data = new { asset_id = 42, variant, private_url = "https://cdn.example/signed", expires_at = "2030-01-01T00:00:00Z", expires_in = 3600 } });
             });
             var client = Client(server);
-            foreach (var format in new string?[] { null, "webp", "avif" }) {
+            foreach (var format in new string?[] { null, "webp", "avif", "original" }) {
                 var signed = await client.GeneratePrivateUrlAsync(42, new() { Variant = format });
                 Check(signed.Variant == (format ?? "avif"));
                 using var body = JsonDocument.Parse(server.Requests.Last().Body);
@@ -264,10 +332,12 @@ internal static class Program
         });
         await Run("managed asset list/detail and partial bulk deletion", async () =>
         {
-            await using var server = new FixtureServer(request => request.Path.StartsWith("/api/assets?", StringComparison.Ordinal) ? Reply.Json(new { data = new[] { Record("deletionAccepted") }, page = 1, limit = 20, total = 1 }) : request.Path == "/api/assets/42" ? Reply.Json(Record("deletionAccepted")) : Reply.Json(Record("bulkDeletion")));
+            var detail = Record("deletionAccepted").AsObject();
+            detail["storage_credited_bytes"] = 0;
+            await using var server = new FixtureServer(request => request.Path.StartsWith("/api/assets?", StringComparison.Ordinal) ? Reply.Json(new { data = new[] { Record("deletionAccepted") }, page = 1, limit = 20, total = 1 }) : request.Path == "/api/assets/42" ? Reply.Json(detail) : Reply.Json(Record("bulkDeletion")));
             var client = Client(server);
             Check((await client.ListAssetsAsync(new() { DeletionStatus = "deleting" })).Data[0].StorageCreditedMb == 0);
-            Check((await client.GetAssetAsync(42)).Id == 42);
+            Check((await client.GetAssetAsync(42)) is { Id: 42, StorageCreditedBytes: 0 });
             var bulk = await client.BulkDeleteAssetsAsync(new long[] { 42, 42, 43 });
             Check(bulk.Results.Count == 2 && !bulk.Results[1].Accepted && bulk.Counts.Failed == 1);
             Check(Encoding.UTF8.GetString(server.Requests.Last().Body).Contains("[42,42,43]", StringComparison.Ordinal));

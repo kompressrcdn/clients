@@ -1,6 +1,6 @@
 # Python API reference
 
-The Python SDK follows JS SDK 1.1.0 and the shared API contract. Import `KompressrClient`, `PlatformClient`, `AsyncKompressrClient`, `AsyncPlatformClient`, `KompressrError`, `KompressrCancelledError` and `CancellationToken` from `kompressr`. Public response types are exported from that module too. Sync and async methods accept the same arguments and return the same typed dictionaries; async methods must be awaited. Async iteration uses `async for`.
+The Python SDK follows JS SDK 1.3.0 and the shared API contract. Import `KompressrClient`, `PlatformClient`, `AsyncKompressrClient`, `AsyncPlatformClient`, `KompressrError`, `KompressrCancelledError` and `CancellationToken` from `kompressr`. Public response types are exported from that module too. Sync and async methods accept the same arguments and return the same typed dictionaries; async methods must be awaited. Async iteration uses `async for`.
 
 ## Configuration
 
@@ -43,7 +43,7 @@ Upload keyword arguments: `visibility='public'|'private'` (server default if omi
 
 `wait_until_ready` accepts `timeout=120`, `poll_interval=2` (positive seconds, maximum 30) and `cancel`. A timeout raises `WAIT_TIMEOUT`; cancellation raises `WAIT_CANCELLED`. Both preserve `asset_id`. Failed, unprocessable or unknown processing raises `PROCESSING_FAILED`; nonactive deletion raises `ASSET_DELETED`. A processed public asset must have a delivery URL; a private one must be eligible to generate a link. Waiting never reuploads or signs automatically. The total wait deadline also bounds any in-flight status request and its retries. An earlier per-request deadline can surface as `REQUEST_TIMEOUT`, still with the saved asset ID.
 
-`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), `variant='webp'|'avif'` (omit to sign the primary), plus request options. The server rejects unprocessed/public assets or unavailable variants. Private URLs authorize access: do not place them in ordinary logs.
+`generate_private_url` accepts `expires_in=3600` (60–604800 integer seconds), optional `variant` and request options. Omit `variant` to sign the processed primary file, including an AVIF-only image or a Store original file. Request `webp` or `avif` explicitly only for an available rendition. If an optimized upload reports `original_available: true`, use `original` to sign the retained source, even while processing. Authorize the viewer before sharing any private link. Keep signed links out of logs.
 
 `UploadAccepted` requires `id`, `status`, `deletion_status`, `visibility`, `original_name`, `original_size`, `asset_type`. The wire `asset_id` is normalized to `id`. Optional fields include delivery URLs, `private_url_expires_at`, `data`, `external_id`, `options`, `quality`, `warning`, `deletion_requested_at`.
 
@@ -52,6 +52,8 @@ Reused processed receipts can include `kompressd_size`, `savings_percent`, and `
 Processing states are `pending`, `processing`, `processed`, `failed`, `unprocessable`, and `unknown`. Deletion is independent (`active`, `deleting`, `deleted`, `legacy_deleted`). Private assets cannot contain public URLs. Nonactive assets cannot contain delivery URLs. Check status for readiness.
 
 `PrivateUrl` contains `asset_id`, `variant`, `private_url`, `expires_at`, `expires_in`.
+
+Optimized uploads may include `original_available` and a public `original_url`. A private upload receipt can include `original_private_url` and `original_private_url_expires_at`. Status and list responses omit those signed source links. The primary output uses `cdn_url` for public files. A second AVIF uses `cdn_url_avif` and `avif_size` in bytes. A receipt for an already processed file may include `kompressd_size`, `savings_percent` and `output_format`.
 
 ## Listing and lifecycle
 
@@ -68,7 +70,9 @@ Upload filters are keyword-only `project_id` (required from constructor or call)
 
 `Page[T]` contains `data: list[T]`, `page`, `limit`, `total`. Iteration fetches only as needed, checks page progression and stops on an empty page or the reported total. Each page has a separate finite request deadline. Breaking iteration prevents further requests. Offset-based listings can change while files are added or deleted.
 
-`AssetState` requires `id`, `project_id`, `kind`, `source` (`upload`/`origin`), numeric `processing_status`, `deletion_status`, `storage_credited_mb`. Optional fields: `deletion_requested_at`, `accounting_status` (`pending`/`settled`/`unavailable`), `last_failure: {code, message, at}`. This lifecycle shape does not contain upload delivery metadata. List credits are zero; inspect detail for accounting.
+`AssetState` requires `id`, `project_id`, `kind`, `source` (`upload`/`origin`), numeric `processing_status`, `deletion_status`, `storage_credited_mb`. Optional fields: `deletion_requested_at`, `accounting_status` (`pending`/`settled`/`unavailable`), `last_failure: {code, message, at}`. This lifecycle shape does not contain upload delivery metadata.
+
+Asset detail includes `storage_credited_bytes` when the exact storage credit is known. Zero means no bytes have been credited yet. The API omits this field before a deletion request, on lists and for historical credits without exact sizes. The legacy `storage_credited_mb` value is rounded and always zero on lists. These credits free storage capacity and have no cash value.
 
 `BulkDeletion` preserves `results` (each `id`, HTTP-like `status`, `accepted`, optional `state`, `code`, `error`) and `counts` (`total`, `accepted`, `failed`). Duplicate input IDs count toward the input limit and are sent unchanged; response validation expects first-seen deduplication. Success of the HTTP request does not mean every item succeeded. Results and counts are validated together.
 
@@ -116,7 +120,11 @@ A dispatched mutation can have succeeded despite timeout, network failure, task 
 files.upload_file('archive.zip', passthrough=True)
 ```
 
-When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization credits. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+When enabled on Pro, Growth, Platform or Enterprise, passthrough stores arbitrary original bytes, including empty files, without optimization. Default file caps are 250 MiB, 500 MiB, 1 GiB and 2 GiB respectively; account overrides apply. Storage counts one retained copy and bandwidth remains metered. The separate organization rate pool defaults to five times normal non-video limits. Scoped type restrictions must permit File (11).
+
+Paid optimizations share rolling organization limits across uploads and URL Prepend. Video has separate windows and duration limits. The 30-day trial covers 100 image uploads across all clients and projects. Deleting an upload does not restore that allowance. New URL Prepend processing requires a paid plan.
+
+Keep any returned asset ID, including on a late 403. Check status before retrying an uncertain upload. For a 409, check storage progress for `ASSET_STORAGE_UNRESOLVED`, contact support for `ASSET_LEGACY_REVIEW_REQUIRED` and check deletion for `ASSET_RETIRED`. A 429 means a rate limit was reached. A 503 can indicate a temporary admission outage or an uncertain write. Respect `Retry-After` and never replay an uncertain upload automatically.
 
 The SDK puts the optional boolean in the URL query, before dispatch; it is never a multipart field. Omitted or false preserves normal uploads. A successful passthrough response reports `status: processed`, `asset_type: file` and `passthrough: true`. The SDK also checks that any explicitly requested visibility matches the receipt. Quality, format and resizing options do not optimize a passthrough file. The default private-link variant selects its original bytes; AVIF is unavailable.
 

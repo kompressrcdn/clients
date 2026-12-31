@@ -8,6 +8,7 @@ final class Validate
 {
     public const MAX_ID = 9007199254740991;
     public const DELETION = ['active', 'deleting', 'deleted', 'legacy_deleted'];
+    public const VARIANTS = ['webp', 'avif', 'original'];
     public const SCOPES = ['upload', 'status', 'list', 'private_url', 'delete'];
     public static function invalid(string $message): never { throw new KompressrException($message, 'validation', 'INVALID_ARGUMENT'); }
     public static function response(string $message = 'The API returned an invalid response.'): never { throw new KompressrException($message, 'invalid_response', 'INVALID_RESPONSE'); }
@@ -79,7 +80,7 @@ final class Validate
     }
     public static function urls(#[\SensitiveParameter] \stdClass $v): void
     {
-        foreach (['cdn_url', 'cdn_url_avif', 'private_url'] as $name) {
+        foreach (['cdn_url', 'cdn_url_avif', 'private_url', 'original_url', 'original_private_url'] as $name) {
             if (!property_exists($v, $name)) continue;
             $url = parse_url(self::string($v->{$name}));
             if (!$url || !in_array($url['scheme'] ?? '', ['http', 'https'], true) || empty($url['host']) || isset($url['user']) || isset($url['pass']) || preg_match('/[\x00-\x20\x7f]/', $v->{$name})) self::response('Invalid delivery URL.');
@@ -98,14 +99,18 @@ final class Validate
         self::deletion($v->deletion_status ?? null);
         if (self::number($v->original_size ?? null, true) < 0) self::response();
         if ($accepted) self::string($v->original_name ?? null);
-        self::optionalStrings($v, ['original_name', 'deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at']);
+        self::optionalStrings($v, ['original_name', 'deletion_requested_at', 'external_id', 'created_at', 'input_format', 'output_format', 'private_url_expires_at', 'original_private_url_expires_at']);
         if (property_exists($v, 'passthrough') && !is_bool($v->passthrough)) self::response();
+        if (property_exists($v, 'original_available') && !is_bool($v->original_available)) self::response();
+        if (property_exists($v, 'avif_size') && self::number($v->avif_size, true) < 1) self::response();
         self::string($v->asset_type ?? null); self::urls($v);
-        if ($v->visibility === 'private' && (property_exists($v, 'cdn_url') || property_exists($v, 'cdn_url_avif'))) self::response('Private asset response contains a public URL.');
-        if ($v->deletion_status !== 'active' && (property_exists($v, 'cdn_url') || property_exists($v, 'cdn_url_avif') || property_exists($v, 'private_url'))) self::response('Deleted asset response contains a delivery URL.');
+        $publicLink = isset($v->cdn_url) || isset($v->cdn_url_avif) || isset($v->original_url);
+        $privateOriginal = isset($v->original_private_url) || isset($v->original_private_url_expires_at);
+        if ($v->visibility === 'private' && $publicLink) self::response('Private asset response contains a public URL.');
+        if ($privateOriginal && (!$accepted || $v->visibility !== 'private')) self::response('Unexpected private original link.');
+        if ($v->deletion_status !== 'active' && ($publicLink || isset($v->private_url) || $privateOriginal)) self::response('Deleted asset response contains a delivery URL.');
         if (property_exists($v, 'data')) { try { self::data($v->data, 8192); } catch (KompressrException) { self::response('Invalid customer data response.'); } }
         if (property_exists($v, 'options')) foreach (self::object($v->options) as $item) if (!is_string($item)) self::response();
-        if (property_exists($v, 'avif_size') && self::number($v->avif_size, true) < 1) self::response();
         if ((!$accepted || property_exists($v, 'kompressd_size')) && self::number($v->kompressd_size ?? null, true) < 0) self::response();
         if (!$accepted || property_exists($v, 'savings_percent')) self::number($v->savings_percent ?? null);
         if (!$accepted && !is_bool($v->can_generate_private_url ?? null)) self::response();
@@ -114,7 +119,7 @@ final class Validate
     public static function privateUrl(#[\SensitiveParameter] mixed $value): array
     {
         $v = self::object($value); self::outId($v->asset_id ?? null);
-        if (!in_array($v->variant ?? null, ['webp', 'avif'], true)) self::response();
+        if (!in_array($v->variant ?? null, self::VARIANTS, true)) self::response();
         self::urls($v); self::string($v->private_url ?? null); self::string($v->expires_at ?? null);
         $ttl = self::number($v->expires_in ?? null, true); if ($ttl < 60 || $ttl > 604800) self::response();
         return self::array($v);
@@ -123,6 +128,7 @@ final class Validate
     {
         $v = self::object($value); self::outId($v->id ?? null);
         if (self::number($v->kind ?? null, true) < 1 || self::number($v->storage_credited_mb ?? null, true) < 0) self::response();
+        if (property_exists($v, 'storage_credited_bytes') && self::number($v->storage_credited_bytes, true) < 0) self::response();
         self::string($v->project_id ?? null); self::number($v->processing_status ?? null, true); self::deletion($v->deletion_status ?? null);
         if (!in_array($v->source ?? null, ['upload', 'origin'], true)) self::response();
         self::optionalStrings($v, ['deletion_requested_at']);

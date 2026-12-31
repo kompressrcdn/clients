@@ -10,6 +10,25 @@ const unnamed = { id: 42, status: 'processed', visibility: 'public', deletion_st
 const envelope = (data: unknown) => Response.json({ success: true, data });
 const make = (fetch: Fetch) => new KompressrClient({ apiKey: 'fixture', projectId: project, fetch, maxReadRetries: 0 });
 
+describe('optional exact storage credits', () => {
+  const state = { id: 42, project_id: project, kind: 1, source: 'upload', processing_status: 6, deletion_status: 'deleted', storage_credited_mb: 0 };
+  it('preserves missing credit on active assets before deletion is requested', async () => {
+    const active = { ...state, processing_status: 3, deletion_status: 'active' };
+    const files = make(vi.fn<Fetch>().mockResolvedValue(Response.json(active)));
+    expect(await files.getAsset(42)).toEqual(active);
+  });
+  it('distinguishes historical omission from confirmed zero', async () => {
+    const files = make(vi.fn<Fetch>().mockResolvedValueOnce(Response.json(state))
+      .mockResolvedValueOnce(Response.json({ ...state, storage_credited_bytes: 0 })));
+    expect(await files.getAsset(42)).not.toHaveProperty('storage_credited_bytes');
+    expect((await files.getAsset(42)).storage_credited_bytes).toBe(0);
+  });
+  it.each([null, -1, 1.5, '10', Number.MAX_SAFE_INTEGER + 1])('rejects malformed byte count %s', async storage_credited_bytes => {
+    const files = make(vi.fn<Fetch>().mockResolvedValue(Response.json({ ...state, storage_credited_bytes })));
+    await expect(files.getAsset(42)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+  });
+});
+
 const mutations = [
   { name: 'upload', run: (c: KompressrClient) => c.uploadBytes(Buffer.from('abc'), 'fixture.png') },
   { name: 'sign', assetId: 42, run: (c: KompressrClient) => c.generatePrivateUrl(42) },

@@ -111,18 +111,21 @@ it.each([true, false, undefined])('confirms requested passthrough mode through M
 });
 
 
-it.each([403,409,500])('MCP retains partial upload recovery on HTTP %s', async status => {
+it.each([
+  [403, 'LIMIT_EXCEEDED'], [409, 'STALE_ACTION'], [409, 'ASSET_RETIRED'], [409, 'ASSET_STORAGE_UNRESOLVED'],
+  [409, 'ASSET_LEGACY_REVIEW_REQUIRED'], [500, 'PASSTHROUGH_NOT_READY'], [503, 'SERVICE_UNAVAILABLE'],
+] as const)('MCP retains partial upload recovery on HTTP %s %s', async (status, code) => {
   const directory=await mkdtemp(join(tmpdir(),'raw-mcp-error-'));cleanups.push(()=>rm(directory,{recursive:true,force:true}));
   const path=join(directory,'empty');await writeFile(path,'');let calls=0;
   const api=await endpoint(async(request,response)=>{
     calls++;for await(const chunk of request){void chunk;}
     response.writeHead(status,{'Content-Type':'application/json'});
-    response.end(JSON.stringify({success:false,code:'PASSTHROUGH_NOT_READY',error:'Check status.',data:{asset_id:42}}));
+    response.end(JSON.stringify({success:false,code,error:'Check status.',data:{asset_id:42}}));
   });
   const {client}=await connected(api);
   const result=await client.callTool({name:'upload_asset',arguments:{file_path:path,passthrough:true}});
   expect(result.isError).toBe(true);
-  expect(result.structuredContent).toMatchObject({ assetId: 42, mayHaveSucceeded: true });
+  expect(result.structuredContent).toMatchObject({ code, assetId: 42, mayHaveSucceeded: true });
   expect(calls).toBe(1);
 });
 

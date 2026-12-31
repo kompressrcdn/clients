@@ -1,12 +1,13 @@
 # Behavior parity
 
-Baseline: JS SDK 1.1.0 and the repository's shared contract. Java uses typed records, synchronous calls, `Path`/`byte[]` input and `Duration`/`CancellationToken` options. See [API.md](API.md#java-specific-boundaries) for deliberate language differences. Tests are in `src/test/java/com/kompressr/ClientTest.java`; all use local HTTP fixtures.
+Baseline: JS SDK 1.3.0 and the repository's shared contract. Java uses typed records, synchronous calls, `Path`/`byte[]` input and `Duration`/`CancellationToken` options. See [API.md](API.md#java-specific-boundaries) for deliberate language differences. Tests are in `src/test/java/com/kompressr/ClientTest.java`; all use local HTTP fixtures.
 
 | Contract | Verification |
 | --- | --- |
 | `uploadFile`, `uploadBytes`, multipart order/origins, acceptance | `publicFileLifecycleUsesRealMultipartAndCustomOrigins`, `bytesSendSelectedContent`, installed JAR consumer |
 | `getUploadStatus`, `waitUntilReady`, private/public readiness | `privateReadinessAndFreshSigning`, `invalidOrTerminalReadinessNeverProducesReadyResult` |
-| `generatePrivateUrl`, freshness and TTL | `privateReadinessAndFreshSigning`, validation and mutation regressions |
+| Primary and explicit private signing, freshness and TTL | `signingPreservesOmissionAndExplicitFormats`, `rejectsMismatchedSigningResponses`, `privateReadinessAndFreshSigning`, validation and mutation regressions |
+| Retained sources and rendition metadata | `retainedSourceAndRenditionMetadata`, `invalidSourceLinksAndMetadataAreRejected` |
 | `listUploads`, lazy iteration, filters | `listsAreFilteredAndLazyWithIndividualBulkOutcomes` |
 | `listAssets`, `getAsset`, `deleteAsset`, bulk partial outcomes | `listsAreFilteredAndLazyWithIndividualBulkOutcomes` |
 | All nine platform methods and non-destructive defaults | `allNinePlatformMethodsUseAuthorityAndDefaultNonDestructiveScopes` |

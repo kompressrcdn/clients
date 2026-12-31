@@ -10,6 +10,7 @@ module Kompressr
     MAX_TIMEOUT = 2_147_483.647
     DELETION = %w[active deleting deleted legacy_deleted].freeze
     PROCESSING = %w[pending processing processed failed unprocessable unknown].freeze
+    VARIANTS = %w[webp avif original].freeze
     SCOPES = %w[upload status list private_url delete].freeze
     module_function
 
@@ -135,7 +136,7 @@ module Kompressr
       bad('Invalid customer metadata response.')
     end
     def urls(value)
-      %w[cdn_url cdn_url_avif private_url].each do |name|
+      %w[cdn_url cdn_url_avif private_url original_url original_private_url].each do |name|
         next unless value.key?(name)
         url = string(value[name])
         uri = URI.parse(url)
@@ -161,7 +162,7 @@ module Kompressr
 
     def upload(value, accepted: false)
       v = record(value)
-      result = select(v, %w[status visibility deletion_status original_name original_size asset_type deletion_requested_at external_id created_at input_format output_format private_url_expires_at cdn_url cdn_url_avif private_url data options quality warning])
+      result = select(v, %w[status visibility deletion_status original_name original_size asset_type deletion_requested_at external_id created_at input_format output_format private_url_expires_at cdn_url cdn_url_avif private_url original_url original_private_url original_private_url_expires_at data options quality warning])
       result['id'] = id(v[accepted ? 'asset_id' : 'id'])
       member(v['status'], PROCESSING)
       member(v['visibility'], %w[public private])
@@ -170,10 +171,14 @@ module Kompressr
       string(v['original_name']) if accepted
       string(v['asset_type'])
       result['passthrough'] = boolean(v['passthrough']) if v.key?('passthrough')
-      optional_strings(v, %w[original_name deletion_requested_at external_id created_at input_format output_format private_url_expires_at warning])
+      result['original_available'] = boolean(v['original_available']) if v.key?('original_available')
+      optional_strings(v, %w[original_name deletion_requested_at external_id created_at input_format output_format private_url_expires_at original_private_url_expires_at warning])
       urls(v)
-      bad('Private asset response contains a public URL.') if v['visibility'] == 'private' && %w[cdn_url cdn_url_avif].any? { |name| v.key?(name) }
-      bad('Deleted asset response contains a delivery URL.') if v['deletion_status'] != 'active' && %w[cdn_url cdn_url_avif private_url].any? { |name| v.key?(name) }
+      public_link = %w[cdn_url cdn_url_avif original_url].any? { |name| v.key?(name) }
+      private_original = v.key?('original_private_url') || v.key?('original_private_url_expires_at')
+      bad('Private asset response contains a public URL.') if v['visibility'] == 'private' && public_link
+      bad('Unexpected private original link.') if private_original && (!accepted || v['visibility'] != 'private')
+      bad('Deleted asset response contains a delivery URL.') if v['deletion_status'] != 'active' && (public_link || v.key?('private_url') || private_original)
       result['data'] = metadata_response(v['data']) if v.key?('data')
       bad if v.key?('options') && record(v['options']).values.any? { |item| !item.instance_of?(String) }
       member(v['quality'], %w[480p 720p 1080p 4k]) if v.key?('quality')
@@ -194,7 +199,7 @@ module Kompressr
     def private_url(value)
       v = record(value)
       id(v['asset_id'])
-      member(v['variant'], %w[webp avif])
+      member(v['variant'], VARIANTS)
       urls(v)
       string(v['private_url'])
       string(v['expires_at'])
@@ -205,11 +210,12 @@ module Kompressr
     def asset_state(value)
       v = record(value)
       id(v['id']); id(v['kind']); nonnegative(v['storage_credited_mb'])
+      nonnegative(v['storage_credited_bytes']) if v.key?('storage_credited_bytes')
       string(v['project_id']); integer(v['processing_status'])
       member(v['deletion_status'], DELETION); member(v['source'], %w[upload origin])
       optional_strings(v, %w[deletion_requested_at])
       member(v['accounting_status'], %w[pending settled unavailable]) if v.key?('accounting_status')
-      result = select(v, %w[id project_id kind source processing_status deletion_status storage_credited_mb deletion_requested_at accounting_status])
+      result = select(v, %w[id project_id kind source processing_status deletion_status storage_credited_mb storage_credited_bytes deletion_requested_at accounting_status])
       if v.key?('last_failure')
         failure = record(v['last_failure'])
         %w[code message at].each { |key| string(failure[key]) }

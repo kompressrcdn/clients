@@ -10,7 +10,7 @@ from .types import (
     UploadScope, UsagePeriod, VideoQuality, Visibility,
 )
 
-__version__ = '0.3.0'
+__version__ = '0.4.0'
 __all__ = [
     'AsyncKompressrClient', 'AsyncPlatformClient', 'KompressrClient', 'PlatformClient',
     'ErrorKind', 'KompressrError', 'KompressrCancelledError', 'CancellationToken',
