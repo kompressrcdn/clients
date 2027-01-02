@@ -2,18 +2,18 @@
 
 Official libraries and agent tools for storing, optimizing and delivering files with [Kompressr](https://kompressr.com).
 
-| Language or tool | Package | Minimum runtime | Get started |
-| --- | --- | --- | --- |
-| JavaScript / TypeScript | npm: `@kompressr/sdk` | Node.js 22 | [Node.js SDK](sdk-js/README.md) |
-| Python | PyPI: `kompressr-sdk` | Python 3.11 | [Python SDK](sdk-python/README.md) |
-| Go | `github.com/kompressrcdn/clients/sdk-go` | Go 1.24 | [Go SDK](sdk-go/README.md) |
-| Java | Maven Central: `com.kompressr:kompressr-sdk` | Java 17 | [Java SDK](sdk-java/README.md) |
-| C# / .NET | NuGet: `Kompressr.Sdk` | .NET 8 | [.NET SDK](sdk-dotnet/README.md) |
-| PHP | Packagist: `kompressr/sdk` | 64-bit PHP 8.1 | [PHP SDK](sdk-php/README.md) |
-| Ruby | RubyGems: `kompressr-sdk` | MRI Ruby 3.2 | [Ruby SDK](sdk-ruby/README.md) |
-| MCP | npm: `@kompressr/mcp-server` | Node.js 22 | [Agent setup](mcp-server/README.md), [desktop extension](smithery/README.md) |
+| Language or tool | Package | Latest | Minimum runtime | Get started |
+| --- | --- | --- | --- | --- |
+| JavaScript / TypeScript | `@kompressr/sdk` | [![Latest JavaScript SDK version](https://img.shields.io/npm/v/@kompressr/sdk)](sdk-js/CHANGELOG.md) | Node.js 22 | [Node.js SDK](sdk-js/README.md) |
+| Python | `kompressr-sdk` | [![Latest Python SDK version](https://img.shields.io/pypi/v/kompressr-sdk?label=PyPI)](sdk-python/CHANGELOG.md) | Python 3.11 | [Python SDK](sdk-python/README.md) |
+| Go | `github.com/kompressrcdn/clients/sdk-go` | [![Latest Go SDK version](https://img.shields.io/badge/dynamic/json?url=https://proxy.golang.org/github.com/kompressrcdn/clients/sdk-go/@latest&query=%24.Version&label=Go)](sdk-go/CHANGELOG.md) | Go 1.24 | [Go SDK](sdk-go/README.md) |
+| Java | `com.kompressr:kompressr-sdk` | [![Latest Java SDK version](https://img.shields.io/maven-central/v/com.kompressr/kompressr-sdk?label=Maven%20Central)](sdk-java/CHANGELOG.md) | Java 17 | [Java SDK](sdk-java/README.md) |
+| C# / .NET | `Kompressr.Sdk` | [![Latest .NET SDK version](https://img.shields.io/nuget/v/Kompressr.Sdk?label=NuGet)](sdk-dotnet/CHANGELOG.md) | .NET 8 | [.NET SDK](sdk-dotnet/README.md) |
+| PHP | `kompressr/sdk` | [![Latest PHP SDK version](https://img.shields.io/packagist/v/kompressr/sdk?label=Packagist)](sdk-php/CHANGELOG.md) | 64-bit PHP 8.1 | [PHP SDK](sdk-php/README.md) |
+| Ruby | `kompressr-sdk` | [![Latest Ruby SDK version](https://img.shields.io/gem/v/kompressr-sdk?label=RubyGems)](sdk-ruby/CHANGELOG.md) | MRI Ruby 3.2 | [Ruby SDK](sdk-ruby/README.md) |
+| MCP | `@kompressr/mcp-server` | [![Latest MCP server version](https://img.shields.io/npm/v/@kompressr/mcp-server)](mcp-server/CHANGELOG.md) | Node.js 22 | [Agent setup](mcp-server/README.md), [desktop extension](smithery/README.md) |
 
-Each package has its own version and changelog. The SDKs share the same [file, permission and recovery behavior](contracts/sdk-behavior.md), expressed through language-native APIs. MCP uses the JavaScript SDK.
+Select a version badge to read the package’s changelog. The SDKs share the same [file, permission and recovery behavior](contracts/sdk-behavior.md), expressed through language-native APIs. MCP uses the JavaScript SDK.
 
 ## Framework compatibility
 

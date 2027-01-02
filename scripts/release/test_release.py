@@ -288,6 +288,17 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn('/status?id=', get.call_args.args[0])
             gh.assert_not_called()
 
+    def test_missing_packagist_version_explains_webhook_recovery(self):
+        with patch.object(r.time, 'sleep'), patch.object(r, 'registry', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, r'Packagist.*webhook.*application/json.*v1\.0\.2.*retry the same release'):
+                r.verify_public('php', self.directory, self.record)
+
+    def test_packagist_must_match_the_verified_mirror_commit(self):
+        record = {**self.record, 'mirror_sha': 'b' * 40}
+        with patch.object(r, 'registry', return_value={'source': {'reference': 'a' * 40}}):
+            with self.assertRaisesRegex(RuntimeError, 'Packagist source reference differs'):
+                r.verify_public('php', self.directory, record)
+
     def test_nuget_can_become_available_after_fifteen_minutes(self):
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, 'w') as archive:
@@ -455,6 +466,7 @@ class ReleaseTests(unittest.TestCase):
             r.retain('sdk-js', self.directory)
         self.assertEqual(calls[0][:2], ('release', 'create'))
         self.assertIn('--draft', calls[0])
+        self.assertIn('--latest=false', calls[0])
         self.assertEqual(calls[-2][-1], str(self.directory / 'release.json'))
         self.assertEqual(calls[-1], ('reserve', {'ref': 'refs/tags/sdk-js/v1.0.2', 'sha': self.sha}))
 
@@ -468,6 +480,44 @@ class ReleaseTests(unittest.TestCase):
         r.validate_record(record, 'sdk-js', '1.0.2', self.sha, self.directory)
         self.assertIn('SHA256SUMS', record['files'])
         output.assert_called_once_with('fresh', 'true')
+
+    def test_only_newer_javascript_drafts_become_latest(self):
+        self.record['version'] = '1.10.0'
+
+        def download(key, version, directory):
+            r.write_json(directory / 'release.json', self.record)
+
+        for key, current, flag in (
+            ('sdk-js', None, '--latest=true'),
+            ('sdk-js', 'mcp-server-v2.0.0', '--latest=true'),
+            ('sdk-js', 'sdk-js/v1.9.0', '--latest=true'),
+            ('sdk-js', 'sdk-js/v1.11.0', '--latest=false'),
+            ('php', 'sdk-js/v1.9.0', '--latest=false'),
+            ('mcp-server', 'sdk-js/v1.9.0', '--latest=false'),
+        ):
+            with (
+                self.subTest(key=key, current=current),
+                patch.object(r, 'authenticated', return_value=self.record),
+                patch.object(r, 'complete', return_value=True),
+                patch.object(r, 'download', side_effect=download),
+                patch.object(r, 'release', side_effect=[{'draft': True}, {'immutable': True}]),
+                patch.object(r, 'github', return_value={'tag_name': current} if current else None) as github,
+                patch.object(r, 'gh') as gh,
+                patch.object(r, 'mcp_registry'),
+            ):
+                self.retained(key)
+                r.finish(key, self.directory)
+                gh.assert_called_once_with('release', 'edit', r.tag(key, '1.10.0'), '--draft=false', flag)
+                if key == 'sdk-js':
+                    github.assert_called_once_with('releases/latest', missing=True)
+                else:
+                    github.assert_not_called()
+
+    def test_invalid_latest_response_does_not_allow_promotion(self):
+        for latest in ({}, {'tag_name': 'sdk-js/vinvalid'}):
+            with self.subTest(latest=latest), patch.object(r, 'github', return_value=latest):
+                with self.assertRaisesRegex(RuntimeError, 'Latest tag'):
+                    r.should_mark_latest('sdk-js', '1.0.2')
 
     def test_public_immutable_release_is_not_edited_on_retry(self):
         self.retained()
